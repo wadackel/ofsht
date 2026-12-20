@@ -91,7 +91,7 @@ impl Fixture {
         assert!(out.status.success(), "{}", stderr(&out));
         let values = String::from_utf8(out.stdout).unwrap();
         let values = values.split_whitespace().collect::<Vec<_>>();
-        Self {
+        let fixture = Self {
             repo,
             socket,
             session: values[0].to_string(),
@@ -99,7 +99,9 @@ impl Fixture {
             window: values[2].to_string(),
             server: values[3].to_string(),
             temp,
-        }
+        };
+        fixture.wait_for_pane_path(&fixture.pane, &fixture.repo);
+        fixture
     }
     fn tmux(&self, args: &[&str]) -> String {
         let out = Command::new("tmux")
@@ -124,7 +126,35 @@ impl Fixture {
         );
         path
     }
-    fn window_at(&self, path: &Path) -> (String, String) {
+    fn pane_path(&self, pane: &str) -> String {
+        self.tmux(&["display-message", "-p", "-t", pane, "#{pane_current_path}"])
+    }
+    // tmux reads the path from the pane's process, which still reports an
+    // empty or inherited directory until the child has changed into `-c`.
+    fn wait_for_pane_path(&self, pane: &str, dir: &Path) {
+        let expected = dir.canonicalize().unwrap();
+        wait_until(&format!("{pane} to reach {}", expected.display()), || {
+            Path::new(&self.pane_path(pane)) == expected
+        });
+    }
+    fn wait_for_panes_at(&self, dirs: &[&Path]) {
+        for dir in dirs {
+            let expected = dir.canonicalize().unwrap();
+            wait_until(&format!("a pane to reach {}", expected.display()), || {
+                self.tmux(&[
+                    "list-panes",
+                    "-s",
+                    "-t",
+                    &self.session,
+                    "-F",
+                    "#{pane_current_path}",
+                ])
+                .lines()
+                .any(|path| Path::new(path) == expected)
+            });
+        }
+    }
+    fn window_in(&self, session: &str, path: &Path) -> (String, String) {
         let ids = self.tmux(&[
             "new-window",
             "-d",
@@ -132,13 +162,29 @@ impl Fixture {
             "-F",
             "#{window_id} #{pane_id}",
             "-t",
-            &format!("{}:", self.session),
+            &format!("{session}:"),
             "-c",
             path.to_str().unwrap(),
             "exec /bin/sh",
         ]);
         let (window, pane) = ids.split_once(' ').unwrap();
+        self.wait_for_pane_path(pane, path);
         (window.to_string(), pane.to_string())
+    }
+    fn window_at(&self, path: &Path) -> (String, String) {
+        self.window_in(&self.session, path)
+    }
+    fn respawn(&self, pane: &str, dir: &Path) {
+        self.tmux(&[
+            "respawn-pane",
+            "-k",
+            "-t",
+            pane,
+            "-c",
+            dir.to_str().unwrap(),
+            "exec /bin/sh",
+        ]);
+        self.wait_for_pane_path(pane, dir);
     }
     fn windows(&self, session: &str) -> Vec<String> {
         self.tmux(&["list-windows", "-t", session, "-F", "#{window_id}"])
@@ -186,6 +232,17 @@ impl Fixture {
         self.command(args).output().unwrap()
     }
 }
+fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !ready() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for {what}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = Command::new("tmux")
@@ -200,10 +257,11 @@ impl Drop for Fixture {
 fn repeated_open_does_not_duplicate_windows_or_panes() {
     for mode in ["--window", "--pane"] {
         let f = Fixture::new();
-        f.worktree("one");
-        f.worktree("two");
+        let one = f.worktree("one");
+        let two = f.worktree("two");
         let first = f.run(&["open", mode]);
         assert!(first.status.success(), "{}", stderr(&first));
+        f.wait_for_panes_at(&[&one, &two]);
         let before = f.tmux(&["list-panes", "-s", "-t", &f.session, "-F", "#{pane_id}"]);
         let again = f.run(&["open", mode]);
         assert!(again.status.success(), "{}", stderr(&again));
@@ -294,15 +352,19 @@ fn removal_keeps_multi_pane_windows_and_other_session_links() {
     let two = f.worktree("two");
     let (one_window, one_pane) = f.window_at(&one);
     let (two_window, _) = f.window_at(&two);
-    f.tmux(&[
+    let split = f.tmux(&[
         "split-window",
         "-d",
+        "-P",
+        "-F",
+        "#{pane_id}",
         "-t",
         &one_pane,
         "-c",
         f.repo.to_str().unwrap(),
         "exec /bin/sh",
     ]);
+    f.wait_for_pane_path(&split, &f.repo);
     f.tmux(&["new-session", "-d", "-s", "other", "exec /bin/sh"]);
     f.tmux(&["link-window", "-s", &two_window, "-t", "other:1"]);
     f.enable_cleanup();
@@ -405,14 +467,7 @@ fn open_preserves_literal_tmux_formats_in_directory_paths() {
         let path = f.worktree("literal-#{pid}");
         let out = f.run(&["open", mode]);
         assert!(out.status.success(), "{}", stderr(&out));
-        let panes = f.tmux(&["list-panes", "-s", "-t", &f.session, "-F", "#{pane_id}"]);
-        assert!(panes.lines().any(|pane| Path::new(&f.tmux(&[
-            "display-message",
-            "-p",
-            "-t",
-            pane,
-            "#{pane_current_path}"
-        ])) == path.canonicalize().unwrap()));
+        f.wait_for_panes_at(&[&path]);
     }
 }
 
@@ -427,15 +482,7 @@ fn open_uses_deepest_owner_and_does_not_count_another_session() {
     std::fs::create_dir(nested.join("sub")).unwrap();
     let alias = f.temp.path().join("alias");
     std::os::unix::fs::symlink(nested.join("sub"), &alias).unwrap();
-    f.tmux(&[
-        "respawn-pane",
-        "-k",
-        "-t",
-        &f.pane,
-        "-c",
-        alias.to_str().unwrap(),
-        "exec /bin/sh",
-    ]);
+    f.respawn(&f.pane, &alias);
     let out = f
         .command(&["open", "--window"])
         .current_dir(&nested)
@@ -444,15 +491,19 @@ fn open_uses_deepest_owner_and_does_not_count_another_session() {
     assert!(out.status.success(), "{}", stderr(&out));
     assert!(stderr(&out).contains("Opened 1 worktree(s)"));
     let one = f.worktree("one");
-    f.tmux(&[
+    let other = f.tmux(&[
         "new-session",
         "-d",
+        "-P",
+        "-F",
+        "#{pane_id}",
         "-s",
         "other",
         "-c",
         one.to_str().unwrap(),
         "exec /bin/sh",
     ]);
+    f.wait_for_pane_path(&other, &one);
     let before = f.windows("other");
     let out = f.run(&["open", "--window"]);
     assert!(out.status.success(), "{}", stderr(&out));
@@ -472,18 +523,7 @@ fn sole_live_membership_wins_over_stale_creation_session() {
         "-t",
         &format!("{}:{}", f.session, f.window),
     ]);
-    let new_window = f.tmux(&[
-        "new-window",
-        "-d",
-        "-P",
-        "-F",
-        "#{window_id}",
-        "-t",
-        "other:",
-        "-c",
-        path.to_str().unwrap(),
-        "exec /bin/sh",
-    ]);
+    let (new_window, _) = f.window_in("other", &path);
     f.enable_cleanup();
     let out = f.run(&["rm", "one"]);
     assert!(out.status.success(), "{}", stderr(&out));
@@ -500,15 +540,7 @@ fn current_window_is_closed_after_all_git_work_and_output() {
     let f = Fixture::new();
     let one = f.worktree("one");
     let two = f.worktree("two");
-    f.tmux(&[
-        "respawn-pane",
-        "-k",
-        "-t",
-        &f.pane,
-        "-c",
-        one.to_str().unwrap(),
-        "exec /bin/sh",
-    ]);
+    f.respawn(&f.pane, &one);
     let (duplicate, _) = f.window_at(&one);
     let (second, _) = f.window_at(&two);
     f.tmux(&["new-session", "-d", "-s", "keeper", "exec /bin/sh"]);
@@ -617,6 +649,7 @@ fn comma_socket_path_is_not_truncated_by_context_parsing() {
     let out = f.run(&["open", "--window"]);
     assert!(out.status.success(), "{}", stderr(&out));
     assert_eq!(f.windows(&f.session).len(), 2);
+    f.wait_for_panes_at(&[&path]);
     f.enable_cleanup();
     let out = f.run(&["rm", "one"]);
     assert!(out.status.success(), "{}", stderr(&out));
@@ -683,14 +716,7 @@ fn add_preserves_symlink_parent_path_semantics() {
         let out = f.run(&["add", "one", "--tmux"]);
         assert!(out.status.success(), "{}", stderr(&out));
         let expected = external.join("pool/one").canonicalize().unwrap();
-        let panes = f.tmux(&["list-panes", "-s", "-t", &f.session, "-F", "#{pane_id}"]);
-        assert!(panes.lines().any(|pane| Path::new(&f.tmux(&[
-            "display-message",
-            "-p",
-            "-t",
-            pane,
-            "#{pane_current_path}"
-        ])) == expected));
+        f.wait_for_panes_at(&[&expected]);
     }
 }
 
@@ -699,15 +725,7 @@ fn partial_failure_is_reported_before_caller_window_closes() {
     let f = Fixture::new();
     let one = f.worktree("one");
     let two = f.worktree("two");
-    f.tmux(&[
-        "respawn-pane",
-        "-k",
-        "-t",
-        &f.pane,
-        "-c",
-        one.to_str().unwrap(),
-        "exec /bin/sh",
-    ]);
+    f.respawn(&f.pane, &one);
     let (second, _) = f.window_at(&two);
     f.enable_cleanup();
     f.hook("case \"$OFSHT_WORKTREE_NAME\" in two) touch untracked ;; esac");
