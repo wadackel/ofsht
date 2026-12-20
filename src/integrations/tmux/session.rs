@@ -92,7 +92,9 @@ fn valid_id(value: &str, prefix: char) -> bool {
 
 impl Session {
     pub fn current() -> Result<Self> {
-        let tmux = std::env::var_os("TMUX").context("tmux integration requires running inside a tmux session; try again from a tmux pane or use --no-tmux to disable")?;
+        let tmux = std::env::var_os("TMUX").context(
+            "tmux integration requires running inside a tmux session; try again from a tmux pane",
+        )?;
         let fields: Vec<_> = tmux.as_encoded_bytes().rsplitn(3, |b| *b == b',').collect();
         if fields.len() != 3 || fields[2].is_empty() {
             bail!("Invalid TMUX context");

@@ -895,7 +895,8 @@ ofsht open --pane
 ofsht open
 
 # Expected:
-# Error: tmux integration requires running inside a tmux session
+# Error: tmux integration requires running inside a tmux session; try again from a tmux pane
+# (no --no-tmux hint: `open` does not accept that flag)
 ```
 
 ### 4. No Worktrees to Open

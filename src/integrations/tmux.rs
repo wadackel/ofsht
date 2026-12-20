@@ -2,10 +2,19 @@
 #![allow(clippy::must_use_candidate)]
 use anyhow::{bail, Result};
 use std::path::Path;
+use std::process::Command;
 mod cleanup;
 mod session;
 pub use cleanup::CleanupPlan;
 pub use session::{owning_worktree, Session};
+
+/// Whether a `tmux` binary can be run, regardless of whether this shell is inside a session
+pub fn is_tmux_installed() -> bool {
+    Command::new("tmux")
+        .arg("-V")
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
 
 /// tmux integration trait
 pub trait TmuxLauncher {
