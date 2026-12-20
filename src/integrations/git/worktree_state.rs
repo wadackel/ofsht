@@ -147,11 +147,7 @@ fn inspect_entry(
     };
     if status_mode != StatusMode::Skip {
         let mut cmd = build_command(Some(path));
-        if status_mode == StatusMode::Strict {
-            // switch runs this on every worktree, including ones the user is working in
-            cmd.arg("--no-optional-locks");
-        }
-        // Reported saves the refreshed index so the next listing is fast
+        // No --no-optional-locks: saving the refreshed index keeps the next listing fast
         cmd.args([
             "status",
             "--porcelain=v2",

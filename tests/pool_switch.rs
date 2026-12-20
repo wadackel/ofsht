@@ -671,13 +671,13 @@ fn unknown_status_is_not_a_reuse_candidate() {
 }
 
 #[test]
-fn switch_inspects_status_without_taking_index_locks() {
+fn switch_counts_ignored_submodule_changes_in_plain_status() {
     let f = Fixture::new();
     let slot = f.slot("slot");
     f.branch("feature");
     install_git_shim(
         &f,
-        "case \"$*\" in *\" status \"*) case \"$*\" in *--no-optional-locks*) ;; *) echo \"lock-taking status: $*\" >&2; exit 9;; esac;; esac",
+        "case \"$*\" in *\" status \"*) case \"$*\" in *--no-optional-locks*) echo \"unexpected lock-free status: $*\" >&2; exit 9;; esac; case \"$*\" in *--ignore-submodules=none*) ;; *) echo \"missing strict submodules: $*\" >&2; exit 9;; esac;; esac",
     );
     let out = f.run(&["switch", "feature", "--in", "slot"]);
     assert!(out.status.success(), "{}", stderr(&out));

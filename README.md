@@ -244,7 +244,7 @@ a moment the run holds `index.lock`; a `git commit` started in that worktree the
 fails with "Another git process seems to be running" and succeeds on retry.
 Submodule changes follow your `submodule.<name>.ignore` and `diff.ignoreSubmodules`
 settings, as in `git status`. `ofsht switch` and `ofsht rm` still count them
-before they reuse or remove a worktree; `switch` checks with `--no-optional-locks`.
+before they reuse or remove a worktree.
 
 `--json` always writes an array to stdout without colors: the main worktree first,
 then the others in natural path order (`o2` before `o10`).
