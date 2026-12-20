@@ -6,7 +6,7 @@ use std::process::Command;
 mod cleanup;
 mod session;
 pub use cleanup::CleanupPlan;
-pub use session::{owning_worktree, Session};
+pub use session::{owning_worktree, Session, NOT_IN_TMUX};
 
 /// Whether a `tmux` binary can be run, regardless of whether this shell is inside a session
 pub fn is_tmux_installed() -> bool {
