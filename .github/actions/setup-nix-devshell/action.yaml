@@ -7,8 +7,21 @@ inputs:
 runs:
   using: composite
   steps:
+    # Determinate Nix 3.25.0+ enables the provenance experimental feature, which
+    # adds a tenth ValidPaths column that cache-nix-action's DB merge cannot read
+    # (nix-community/cache-nix-action#372). Upstream Nix keeps the nine columns.
     - uses: DeterminateSystems/nix-installer-action@v22
+      with:
+        determinate: false
+    - name: Check the Nix store schema cache-nix-action can merge
+      shell: bash
+      run: |
+        columns=$(sudo sqlite3 /nix/var/nix/db/db.sqlite "select count(*) from pragma_table_info('ValidPaths')")
+        if [ "$columns" != 9 ]; then
+          echo "::error::The installed Nix store has $columns ValidPaths columns; cache-nix-action merges only 9 and would fail on the next cache restore. Change the Nix installer in .github/actions/setup-nix-devshell or upgrade cache-nix-action (nix-community/cache-nix-action#372)."
+          exit 1
+        fi
     - uses: nix-community/cache-nix-action@v7.0.2
       with:
-        primary-key: ${{ inputs.cache-key-prefix }}-${{ hashFiles('flake.nix', 'flake.lock', 'Cargo.lock', 'rust-toolchain.toml') }}
-        restore-prefixes-first-match: ${{ inputs.cache-key-prefix }}-
+        primary-key: ${{ inputs.cache-key-prefix }}-upstream-${{ hashFiles('flake.nix', 'flake.lock', 'Cargo.lock', 'rust-toolchain.toml') }}
+        restore-prefixes-first-match: ${{ inputs.cache-key-prefix }}-upstream-
