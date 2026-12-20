@@ -331,6 +331,9 @@ ofsht rm --dry-run feature-awesome
 > When a long-lived worktree has moved to another branch, the branch it was created with (the one `worktree.dir` gives its path, such as `slot-1`) is also deleted with `git branch -d` unless you pass `--keep-branch`. It stays when it is unmerged or checked out in another worktree.
 
 > [!NOTE]
+> A branch name with slashes nests the worktree in directories, such as `feature/login` in `../my-project-worktrees/feature/`. After removing such a worktree, `ofsht rm` also removes the parent directories that are left empty, walking up until it meets one that is not empty. It never removes files, the directory that `worktree.dir` places worktrees under, or the parents of a worktree outside it. `--dry-run` leaves them all.
+
+> [!NOTE]
 > `ofsht rm` can remove worktrees even if their directories have been manually deleted. Git marks such worktrees as "prunable" (still registered in Git but directory missing), and `ofsht` handles them gracefully by cleaning up the Git registration.
 
 #### Worktree Names

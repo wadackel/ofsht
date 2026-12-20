@@ -276,6 +276,26 @@ ofsht rm --keep-branch --force-branch test-keep
 # Expected: error "the argument '--keep-branch' cannot be used with '--force-branch'"
 ```
 
+#### 5-2. Empty Parent Directories
+
+```bash
+ofsht add test-nest/a/b
+ofsht add test-nest/keep
+ofsht rm test-nest/a/b
+ls ../demo-ofsht-worktrees/test-nest
+# Expected: only keep (the empty a/ is removed, test-nest/ stays because keep is in it)
+
+ofsht rm test-nest/keep
+ls ../demo-ofsht-worktrees
+# Expected: no test-nest; demo-ofsht-worktrees itself remains
+
+ofsht add test-nest/dry
+ofsht rm --dry-run test-nest/dry
+ls ../demo-ofsht-worktrees/test-nest
+# Expected: dry is still there
+ofsht rm test-nest/dry
+```
+
 ### 6. Remove Prunable Worktree
 
 Test removing worktrees whose directories have been manually deleted (prunable state).
@@ -1063,6 +1083,7 @@ This document verified the following features:
 - ✅ Pool switching (existing checkout, clean-member selection, GitHub references, preservation and shell navigation)
 - ✅ Worktree names (branch, name below worktree.dir, outside directory name, path)
 - ✅ Branch deletion modes for rm (safe default, `--keep-branch`, `--force-branch`)
+- ✅ rm removes the empty parent directories of a nested worktree, never the worktree root
 - ✅ Hook functionality (create, delete)
 - ✅ File copying and symlink creation
 - ✅ Sync command (sync hook operations to existing worktrees)

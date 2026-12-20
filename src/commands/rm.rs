@@ -173,6 +173,10 @@ fn remove_worktree_internal(
         return Err(e);
     }
 
+    if let Some(root) = ctx.worktree_root() {
+        remove_empty_parents(worktree_path, &root);
+    }
+
     // Finish header: Removing → Removed
     let removed = format!("{}", color::success(color_mode, format!("Removed {label}")));
     if let Some(pb) = header_pb {
@@ -223,6 +227,29 @@ fn remove_worktree_internal(
     }
 
     Ok(())
+}
+
+/// Remove the directories between `worktree_path` and `root` that its removal left empty
+///
+/// `remove_dir` deletes only an empty directory, so the walk stops at the first parent that
+/// holds anything or cannot be removed. `root` itself stays, and the parents of a worktree
+/// outside `root` are left alone. A parent that is already gone is passed over.
+fn remove_empty_parents(worktree_path: &std::path::Path, root: &std::path::Path) {
+    // Walk the path as registered, not its canonical form, so a symlink below the root never
+    // leads the walk into the directories it points at: `remove_dir` stops at the link itself.
+    let mut dir = worktree_path.parent();
+    while let Some(current) = dir {
+        let canonical = canonicalize_allow_missing(current);
+        if canonical == root || !canonical.starts_with(root) {
+            return;
+        }
+        match std::fs::remove_dir(current) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return,
+        }
+        dir = current.parent();
+    }
 }
 
 /// Print what removing the worktree would do, without changing anything
