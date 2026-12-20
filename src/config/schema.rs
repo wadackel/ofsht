@@ -34,11 +34,13 @@ pub struct ProjectConfig {
 }
 
 #[derive(Debug, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct ProjectWorktreeConfig {
     pub dir: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct ProjectHooks {
     #[serde(default)]
     pub create: ProjectHookActions,
@@ -47,6 +49,7 @@ pub struct ProjectHooks {
 }
 
 #[derive(Debug, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct ProjectHookActions {
     pub run: Option<Vec<String>>,
     pub copy: Option<Vec<String>>,
@@ -71,6 +74,7 @@ pub struct UserConfig {
 
 /// Hook configuration
 #[derive(Debug, Clone, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct Hooks {
     #[serde(default)]
     pub create: HookActions,
@@ -80,6 +84,7 @@ pub struct Hooks {
 
 /// Actions to perform in a hook
 #[derive(Debug, Clone, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct HookActions {
     /// Commands to run
     #[serde(default)]
@@ -95,6 +100,7 @@ pub struct HookActions {
 
 /// Worktree settings
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WorktreeConfig {
     /// Directory template for worktree creation
     /// Variables: {repo}, {branch}
@@ -110,6 +116,65 @@ impl Default for WorktreeConfig {
 
 fn default_dir() -> String {
     "../{repo}-worktrees/{branch}".to_string()
+}
+
+/// Placeholders a `worktree.dir` template may contain.
+const DIR_PLACEHOLDERS: [&str; 2] = ["{repo}", "{branch}"];
+
+/// Reject a `worktree.dir` that cannot name a directory: it is empty, or it
+/// holds a `{...}` placeholder other than `{repo}` and `{branch}`, which would
+/// otherwise be used literally as part of the path.
+///
+/// # Errors
+/// Returns an error quoting the value and naming the valid placeholders.
+pub fn validate_worktree_dir(dir: &str) -> Result<()> {
+    if dir.trim().is_empty() {
+        anyhow::bail!("`worktree.dir` must not be empty");
+    }
+    let mut rest = dir;
+    while let Some(open) = rest.find('{') {
+        let Some(len) = rest[open..].find('}') else {
+            break;
+        };
+        // An unclosed `{` before a real placeholder must not be quoted as part of it.
+        let start = open + rest[open..open + len].rfind('{').unwrap_or(0);
+        let placeholder = &rest[start..=open + len];
+        if !DIR_PLACEHOLDERS.contains(&placeholder) {
+            anyhow::bail!(
+                "unknown placeholder `{placeholder}` in `worktree.dir` value `{dir}`: only `{{repo}}` and `{{branch}}` are supported"
+            );
+        }
+        rest = &rest[open + len + 1..];
+    }
+    Ok(())
+}
+
+impl WorktreeConfig {
+    /// # Errors
+    /// See [`validate_worktree_dir`].
+    pub fn validate(&self) -> Result<()> {
+        validate_worktree_dir(&self.dir)
+    }
+}
+
+impl ProjectConfig {
+    /// # Errors
+    /// See [`validate_worktree_dir`].
+    pub fn validate(&self) -> Result<()> {
+        self.worktree
+            .dir
+            .as_deref()
+            .map_or(Ok(()), validate_worktree_dir)
+    }
+}
+
+impl UserConfig {
+    /// # Errors
+    /// Returns an error for an invalid `worktree.dir` or fzf option.
+    pub fn validate(&self) -> Result<()> {
+        self.worktree.validate()?;
+        self.integrations.fzf.validate()
+    }
 }
 
 /// Integration configurations

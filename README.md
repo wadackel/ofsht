@@ -506,6 +506,12 @@ list replaces the corresponding global list; `[]` explicitly disables that actio
 Empty local sections inherit their global fields. A leading `~` path component in
 `worktree.dir` expands to the home directory for creation and name resolution.
 
+Config values are checked when the file is read. An unknown key in `[worktree]` or
+`[hooks.*]` (such as `runn`), an empty `worktree.dir`, and a `{...}` placeholder in
+`worktree.dir` other than `{repo}` and `{branch}` are errors, in the local and the
+global file alike. A `worktree.dir` with a literal `{name}` directory therefore cannot
+be used.
+
 > [!IMPORTANT]
 > Integration settings (`[integration.zoxide]`, `[integration.fzf]`, `[integration.tmux]`, `[integration.gh]`) belong only in global config. Adding them to `.ofsht.toml` causes a parse error. `add`, `create`, `rm`, `sync`, and `open` stop on this error; `ls` and `cd` warn and fall back to default settings for the entire configuration.
 

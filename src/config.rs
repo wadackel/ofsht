@@ -600,6 +600,119 @@ mod tests {
         }
     }
 
+    fn load_local_config_error(toml: &str) -> String {
+        let xdg_dir = TempDir::new().expect("tempdir xdg");
+        let _xdg = XdgGuard::set(xdg_dir.path());
+        let repo_dir = TempDir::new().expect("tempdir repo");
+        std::fs::write(repo_dir.path().join(".ofsht.toml"), toml).expect("write local config");
+        let err = Config::load_from_repo_root(repo_dir.path()).expect_err("must be rejected");
+        format!("{err:#}")
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn test_local_unknown_keys_in_worktree_and_hooks_are_rejected() {
+        for (toml, key) in [
+            ("[hooks.create]\nrunn = [\"echo hi\"]\n", "runn"),
+            ("[hooks.delete]\ncopi = [\"a\"]\n", "copi"),
+            ("[hooks.creat]\nrun = [\"echo hi\"]\n", "creat"),
+            ("[worktree]\nbogus = 1\n", "bogus"),
+        ] {
+            let msg = load_local_config_error(toml);
+            assert!(msg.contains(&format!("unknown field `{key}`")), "{msg}");
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn test_global_unknown_keys_in_worktree_and_hooks_are_rejected() {
+        for (toml, key) in [
+            ("[hooks.create]\nrunn = [\"echo hi\"]\n", "runn"),
+            ("[worktree]\nbogus = 1\n", "bogus"),
+        ] {
+            let xdg_dir = TempDir::new().expect("tempdir xdg");
+            let global_dir = xdg_dir.path().join("ofsht");
+            std::fs::create_dir_all(&global_dir).expect("global dir");
+            std::fs::write(global_dir.join("config.toml"), toml).expect("write global config");
+            let _xdg = XdgGuard::set(xdg_dir.path());
+            let repo_dir = TempDir::new().expect("tempdir repo");
+
+            let err = Config::load_from_repo_root(repo_dir.path()).expect_err("must be rejected");
+            let msg = format!("{err:#}");
+            assert!(msg.contains(&format!("unknown field `{key}`")), "{msg}");
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn test_unknown_dir_placeholder_is_rejected_quoting_value_and_naming_valid_ones() {
+        let msg = load_local_config_error("[worktree]\ndir = \"../{repos}-worktrees/{Branch}\"\n");
+        assert!(msg.contains("`{repos}`"), "{msg}");
+        assert!(msg.contains("../{repos}-worktrees/{Branch}"), "{msg}");
+        assert!(msg.contains("{repo}") && msg.contains("{branch}"), "{msg}");
+        assert!(msg.contains(".ofsht.toml"), "{msg}");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn test_unclosed_brace_before_a_placeholder_is_not_quoted_with_it() {
+        let msg = load_local_config_error("[worktree]\ndir = \"../{a-{repos}\"\n");
+        assert!(msg.contains("`{repos}`"), "{msg}");
+        assert!(!msg.contains("`{a-{repos}`"), "{msg}");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn test_empty_dir_is_rejected() {
+        for dir in ["", "  "] {
+            let msg = load_local_config_error(&format!("[worktree]\ndir = \"{dir}\"\n"));
+            assert!(msg.contains("must not be empty"), "{msg}");
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn test_global_dir_is_validated_too() {
+        let xdg_dir = TempDir::new().expect("tempdir xdg");
+        let global_dir = xdg_dir.path().join("ofsht");
+        std::fs::create_dir_all(&global_dir).expect("global dir");
+        std::fs::write(
+            global_dir.join("config.toml"),
+            "[worktree]\ndir = \"/tmp/{name}\"\n",
+        )
+        .expect("write global config");
+        let _xdg = XdgGuard::set(xdg_dir.path());
+        let repo_dir = TempDir::new().expect("tempdir repo");
+
+        let err = Config::load_from_repo_root(repo_dir.path()).expect_err("must be rejected");
+        let msg = format!("{err:#}");
+        assert!(msg.contains("`{name}`"), "{msg}");
+        assert!(msg.contains("config.toml"), "{msg}");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn test_valid_dir_templates_are_accepted() {
+        for dir in [
+            "../{repo}-worktrees/{branch}",
+            "/pool/{repo}/{branch}/src",
+            "~/wt/{branch}",
+            "../fixed",
+            "../odd{brace",
+        ] {
+            let xdg_dir = TempDir::new().expect("tempdir xdg");
+            let _xdg = XdgGuard::set(xdg_dir.path());
+            let repo_dir = TempDir::new().expect("tempdir repo");
+            std::fs::write(
+                repo_dir.path().join(".ofsht.toml"),
+                format!("[worktree]\ndir = \"{dir}\"\n"),
+            )
+            .expect("write local config");
+            let config = Config::load_from_repo_root(repo_dir.path()).expect("must load");
+            assert_eq!(config.worktree.dir, dir);
+        }
+    }
+
     #[test]
     #[serial_test::serial]
     fn test_global_fzf_other_options_are_accepted() {
