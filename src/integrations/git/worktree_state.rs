@@ -25,8 +25,8 @@ pub fn inspect(list: &mut WorktreeList, repo: &Path, status: StatusMode) {
     inspect_where(list, repo, status, |_| true);
 }
 
-/// Inspect only the entries `wanted` accepts; the others keep their registry state. Callers use
-/// it so a command pays for the worktrees it reads, not for every worktree.
+/// Inspect only the entries `wanted` accepts; the others keep whatever state they had, from the registry
+/// or an earlier pass. Callers use it so a command pays for the worktrees it reads, not for every worktree.
 pub fn inspect_where(
     list: &mut WorktreeList,
     repo: &Path,
