@@ -161,7 +161,13 @@ impl RealGitClient {
     }
 
     pub(crate) fn linked_worktree_git_dir(dir: &Path) -> Result<PathBuf> {
-        let admin = Self::worktree_git_dir(dir)?.canonicalize()?;
+        Self::verify_linked_git_dir(dir, &Self::worktree_git_dir(dir)?)
+    }
+
+    /// Check a linked worktree's administrative directory (`git rev-parse --absolute-git-dir`
+    /// run in `dir`) against the backlink it keeps to `dir`
+    pub(crate) fn verify_linked_git_dir(dir: &Path, git_dir: &Path) -> Result<PathBuf> {
+        let admin = git_dir.canonicalize()?;
         let backlink = std::fs::read(admin.join("gitdir"))
             .context("Worktree has no linked registration backlink")?;
         let backlink = path_from_git(backlink.strip_suffix(b"\n").unwrap_or(&backlink))?;

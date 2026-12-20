@@ -64,15 +64,27 @@ pub fn cmd_goto(name: Option<&str>, color_mode: crate::color::ColorMode) -> Resu
     let name = name.as_str();
 
     let mut list = WorktreeList::parse(&stdout, None);
-    integrations::git::worktree_state::inspect(&mut list, &ctx.repo_root, StatusMode::Skip);
-
+    let main_path = list
+        .main()
+        .map(|main| normalize_absolute_path(&PathBuf::from(&main.path)))
+        .context("git worktree list returned no entries")?;
     // "@" and the main worktree's branch: name resolution skips main because `rm` must not
     // reach it, but `cd` has to.
+    if name == "@" {
+        return print_worktree_path(Path::new(&main_path));
+    }
+    // Only a detached worktree can answer to a branch it is rebasing or bisecting
+    integrations::git::worktree_state::inspect_where(
+        &mut list,
+        &ctx.repo_root,
+        StatusMode::Skip,
+        |entry| entry.branch.is_none(),
+    );
+
     let main_entry = list
         .main()
         .context("git worktree list returned no entries")?;
-    let main_path = normalize_absolute_path(&PathBuf::from(&main_entry.path));
-    if name == "@" || main_entry.navigation_branch() == Some(name) {
+    if main_entry.navigation_branch() == Some(name) {
         return print_worktree_path(Path::new(&main_path));
     }
 

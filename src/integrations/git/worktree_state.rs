@@ -2,9 +2,9 @@ use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use super::{build_command, git_path, run_capturing_bytes, RealGitClient};
+use super::{build_command, git_path, path_from_git, run_capturing_bytes, RealGitClient};
 use crate::domain::worktree::{WorktreeEntry, WorktreeList};
-use crate::domain::worktree_state::Operation;
+use crate::domain::worktree_state::{Operation, WorktreeState};
 
 /// How much of `git status` an inspection collects
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -22,8 +22,27 @@ pub enum StatusMode {
 const MAX_WORKERS: usize = 8;
 
 pub fn inspect(list: &mut WorktreeList, repo: &Path, status: StatusMode) {
+    inspect_where(list, repo, status, |_| true);
+}
+
+/// Inspect only the entries `wanted` accepts.
+///
+/// The others keep whatever state they had, from the registry or an earlier pass. Callers use it
+/// so a command pays for the worktrees it reads, not for every worktree.
+pub fn inspect_where(
+    list: &mut WorktreeList,
+    repo: &Path,
+    status: StatusMode,
+    wanted: impl Fn(&WorktreeEntry) -> bool + Sync,
+) {
     let common = common_directory(repo);
     let inspect_one = |index: usize, entry: &mut WorktreeEntry| {
+        // Only the registry's locked and prunable survive: a second pass starts from nothing
+        entry.state = WorktreeState {
+            locked: entry.state.locked.take(),
+            prunable: entry.state.prunable.take(),
+            ..WorktreeState::default()
+        };
         let result = common
             .as_ref()
             .map_err(|error| anyhow::anyhow!("{error:#}"))
@@ -32,19 +51,24 @@ pub fn inspect(list: &mut WorktreeList, repo: &Path, status: StatusMode) {
             entry.state.error = Some(format!("{error:#}"));
         }
     };
-    let entries = list.entries_mut();
+    let mut selected: Vec<_> = list
+        .entries_mut()
+        .iter_mut()
+        .enumerate()
+        .filter(|(_, entry)| wanted(entry))
+        .collect();
     let workers = std::thread::available_parallelism()
         .map_or(1, std::num::NonZero::get)
         .clamp(1, MAX_WORKERS)
-        .min(entries.len());
+        .min(selected.len());
     if workers <= 1 {
-        for (index, entry) in entries.iter_mut().enumerate() {
-            inspect_one(index, entry);
+        for (index, entry) in &mut selected {
+            inspect_one(*index, entry);
         }
         return;
     }
     // Workers pull the next entry, so one slow worktree does not hold up the rest
-    let queue = Mutex::new(entries.iter_mut().enumerate());
+    let queue = Mutex::new(selected.into_iter());
     std::thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| loop {
@@ -63,6 +87,51 @@ fn common_directory(path: &Path) -> Result<PathBuf> {
         .context("Failed to resolve repository identity")
 }
 
+/// What `git rev-parse` says a worktree directory belongs to
+struct Identity {
+    directory: PathBuf,
+    common: PathBuf,
+    toplevel: PathBuf,
+    git_dir: PathBuf,
+}
+
+impl Identity {
+    fn read(directory: &Path) -> Result<Self> {
+        let mut command = build_command(Some(directory));
+        command.args([
+            "rev-parse",
+            "--git-common-dir",
+            "--show-toplevel",
+            "--absolute-git-dir",
+        ]);
+        let output = run_capturing_bytes(command, "rev-parse")?;
+        let output = output.strip_suffix(b"\n").unwrap_or(&output);
+        let lines: Vec<_> = output.split(|b| *b == b'\n').collect();
+        let [common, toplevel, git_dir] = lines.as_slice() else {
+            // A path containing a newline makes the three answers ambiguous in one output
+            return Ok(Self {
+                directory: directory.to_path_buf(),
+                common: git_path(directory, "--git-common-dir")?,
+                toplevel: git_path(directory, "--show-toplevel")?,
+                git_dir: git_path(directory, "--absolute-git-dir")?,
+            });
+        };
+        Ok(Self {
+            directory: directory.to_path_buf(),
+            common: path_from_git(common)?,
+            toplevel: path_from_git(toplevel)?,
+            git_dir: path_from_git(git_dir)?,
+        })
+    }
+
+    fn common(&self) -> Result<PathBuf> {
+        self.directory
+            .join(&self.common)
+            .canonicalize()
+            .context("Failed to resolve repository identity")
+    }
+}
+
 fn inspect_entry(
     entry: &mut WorktreeEntry,
     common: &Path,
@@ -79,20 +148,21 @@ fn inspect_entry(
         }
         Err(error) => return Err(error).context("Failed to inspect worktree path"),
     }
-    if common_directory(path)? != common {
+    let identity = Identity::read(path)?;
+    if identity.common()? != common {
         bail!("Registered worktree belongs to a different repository");
     }
-    if git_path(path, "--show-toplevel")?.canonicalize()? != path.canonicalize()? {
+    if identity.toplevel.canonicalize()? != path.canonicalize()? {
         bail!("Registered path is not the repository worktree root");
     }
     let git_dir = if main {
-        let admin = git_path(path, "--absolute-git-dir")?.canonicalize()?;
+        let admin = identity.git_dir.canonicalize()?;
         if admin != common {
             bail!("Main worktree administration identity changed");
         }
         admin
     } else {
-        RealGitClient::linked_worktree_git_dir(path)?
+        RealGitClient::verify_linked_git_dir(path, &identity.git_dir)?
     };
     let has = |name: &str| git_dir.join(name).try_exists();
     let operation = if has("rebase-merge")? {

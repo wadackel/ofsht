@@ -98,6 +98,26 @@ impl Fixture {
         );
         path
     }
+    /// Put a `git` ahead of the real one that records the directory and arguments of every
+    /// call, and return the log: the way to see which worktrees a command looked at
+    fn trace_git(&self) -> PathBuf {
+        let real = Command::new("sh")
+            .args(["-c", "command -v git"])
+            .output()
+            .unwrap();
+        let real = String::from_utf8(real.stdout).unwrap();
+        let log = self.temp.path().join("git-calls.log");
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\t%s\\n' \"$(pwd -P)\" \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
+            log.display(),
+            real.trim()
+        );
+        let shim = self.temp.path().join("bin/git");
+        std::fs::write(&shim, script).unwrap();
+        std::fs::set_permissions(shim, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = std::fs::remove_file(&log);
+        log
+    }
     fn branch(&self, name: &str) {
         self.git(&self.repo, &["branch", name]);
     }
@@ -754,4 +774,94 @@ fn fork_name_created_during_fetch_is_not_reassigned_by_add() {
 #[test]
 fn fork_name_created_during_fetch_is_not_reassigned_by_switch() {
     check_fork_name_created_during_fetch("switch");
+}
+
+/// The git calls `log` recorded, as (directory, arguments)
+fn git_calls(log: &Path) -> Vec<(PathBuf, String)> {
+    std::fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .map(|(dir, args)| (PathBuf::from(dir), args.to_string()))
+        .collect()
+}
+fn calls_in<'a>(calls: &'a [(PathBuf, String)], dir: &Path) -> Vec<&'a str> {
+    calls
+        .iter()
+        .filter(|(call_dir, _)| call_dir == dir)
+        .map(|(_, args)| args.as_str())
+        .collect()
+}
+
+#[test]
+fn switch_in_looks_only_at_the_named_worktree() {
+    let f = Fixture::new();
+    let slot = f.slot("slot");
+    let others: Vec<_> = (0..4).map(|i| f.slot(&format!("other-{i}"))).collect();
+    f.branch("feature");
+    let log = f.trace_git();
+    navigates(&f.run(&["switch", "feature", "--in", "slot"]), &slot);
+    let calls = git_calls(&log);
+    for other in &others {
+        assert!(calls_in(&calls, other).is_empty(), "{other:?}: {calls:?}");
+    }
+    let status = calls_in(&calls, &slot)
+        .into_iter()
+        .filter(|args| args.contains("status"))
+        .count();
+    // Once to select, and once on each side of branch preparation
+    assert_eq!(status, 3, "{calls:?}");
+}
+
+#[test]
+fn cd_does_not_look_at_worktrees_that_have_a_branch() {
+    let f = Fixture::new();
+    let slots: Vec<_> = (0..4).map(|i| f.slot(&format!("slot-{i}"))).collect();
+    for name in ["slot-2", "@"] {
+        let log = f.trace_git();
+        let out = f.run(&["cd", name]);
+        assert!(out.status.success(), "cd {name}: {}", stderr(&out));
+        let calls = git_calls(&log);
+        for slot in &slots {
+            assert!(calls_in(&calls, slot).is_empty(), "cd {name}: {calls:?}");
+        }
+    }
+}
+
+#[test]
+fn switch_to_a_checked_out_branch_looks_only_at_that_worktree() {
+    let f = Fixture::new();
+    let slots: Vec<_> = (0..4).map(|i| f.slot(&format!("slot-{i}"))).collect();
+    let log = f.trace_git();
+    navigates(&f.run(&["switch", "slot-2"]), &slots[2]);
+    let calls = git_calls(&log);
+    for slot in slots.iter().filter(|slot| **slot != slots[2]) {
+        assert!(calls_in(&calls, slot).is_empty(), "{calls:?}");
+    }
+}
+
+#[test]
+fn cd_finds_a_branch_through_detached_worktrees_only() {
+    let f = Fixture::new();
+    let branched = f.slot("branched");
+    let detached = f.slot("detached");
+    f.git(&detached, &["switch", "--detach"]);
+    let log = f.trace_git();
+    navigates(&f.run(&["cd", "branched"]), &branched);
+    let calls = git_calls(&log);
+    assert!(calls_in(&calls, &branched).is_empty(), "{calls:?}");
+    assert!(!calls_in(&calls, &detached).is_empty(), "{calls:?}");
+}
+
+#[test]
+fn identity_inspection_is_one_git_call_per_worktree() {
+    let f = Fixture::new();
+    let slots: Vec<_> = (0..3).map(|i| f.slot(&format!("slot-{i}"))).collect();
+    let log = f.trace_git();
+    let out = f.run(&["ls", "--json"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let calls = git_calls(&log);
+    for slot in &slots {
+        assert_eq!(calls_in(&calls, slot).len(), 1, "{calls:?}");
+    }
 }

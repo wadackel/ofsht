@@ -331,6 +331,7 @@ fn json_preserves_unusual_utf8_paths_and_unborn_head_is_null() {
     let path = f.add("slot\twith\n\"quote \n", "feature");
     let listing = f.json(false);
     assert_eq!(row(&listing, &path)["path"], path.to_str().unwrap());
+    assert!(row(&listing, &path)["state"]["error"].is_null());
     let subdirectory = path.join("sub directory");
     std::fs::create_dir(&subdirectory).unwrap();
     for directory in [&path, &subdirectory] {

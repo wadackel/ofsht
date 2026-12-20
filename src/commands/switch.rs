@@ -47,7 +47,11 @@ pub fn cmd_switch(
     };
     let ctx = CommandContext::new_strict(color)?;
     let target = discover(&ctx, &input)?;
-    let list = load(&ctx, StatusMode::Skip)?;
+    let mut list = load(&ctx)?;
+    // Only a detached worktree can answer to a branch it is rebasing or bisecting
+    worktree_state::inspect_where(&mut list, &ctx.repo_root, StatusMode::Skip, |entry| {
+        entry.branch.is_none()
+    });
     let existing: Vec<_> = list
         .entries()
         .iter()
@@ -83,8 +87,7 @@ pub fn cmd_switch(
     } else {
         None
     };
-    let list = load(&ctx, StatusMode::Strict)?;
-    let Some(snapshot) = select_member(&ctx, &list, member)? else {
+    let Some(snapshot) = select_member(&ctx, &mut list, member)? else {
         return Ok(());
     };
     revalidate(&ctx, &snapshot)?;
@@ -199,15 +202,23 @@ fn discover(ctx: &CommandContext, input: &str) -> Result<Target> {
     Ok(target)
 }
 
-fn load(ctx: &CommandContext, status: StatusMode) -> Result<WorktreeList> {
-    let mut list = WorktreeList::parse(&RealGitClient::worktree_listing_z(&ctx.repo_root)?, None);
-    worktree_state::inspect(&mut list, &ctx.repo_root, status);
-    Ok(list)
+fn load(ctx: &CommandContext) -> Result<WorktreeList> {
+    Ok(WorktreeList::parse(
+        &RealGitClient::worktree_listing_z(&ctx.repo_root)?,
+        None,
+    ))
+}
+
+/// Full status for the worktree at `path` only: it is the one a switch decides about
+fn inspect_strict(ctx: &CommandContext, list: &mut WorktreeList, path: &str) {
+    worktree_state::inspect_where(list, &ctx.repo_root, StatusMode::Strict, |entry| {
+        entry.path == path
+    });
 }
 
 fn select_member(
     ctx: &CommandContext,
-    list: &WorktreeList,
+    list: &mut WorktreeList,
     member: Option<&str>,
 ) -> Result<Option<Snapshot>> {
     let root = ctx.worktree_root();
@@ -225,11 +236,18 @@ fn select_member(
         if name == "@" || main.navigation_branch() == Some(name) {
             bail!("Cannot reuse the main worktree; choose a linked worktree with --in");
         }
-        return match list.resolve_name(name, root.as_deref()) {
-            NameResolution::Found(entry) => reusable(ctx, entry).map(Some),
-            NameResolution::Ambiguous(entries) => Err(ambiguous_name_error(name, &entries)),
+        let path = match list.resolve_name(name, root.as_deref()) {
+            NameResolution::Found(entry) => entry.path.clone(),
+            NameResolution::Ambiguous(entries) => return Err(ambiguous_name_error(name, &entries)),
             NameResolution::NotFound => bail!("No linked worktree found for --in {name}"),
         };
+        inspect_strict(ctx, list, &path);
+        let entry = list
+            .entries()
+            .iter()
+            .find(|entry| entry.path == path)
+            .context("Selected worktree registration disappeared")?;
+        return reusable(ctx, entry).map(Some);
     }
     if !std::io::stdin().is_terminal() {
         bail!("Worktree selection requires a terminal; specify --in <worktree>");
@@ -237,6 +255,9 @@ fn select_member(
     if !ctx.config.integrations.fzf.enabled || !fzf::is_fzf_available() {
         bail!("Provide --in <worktree> or enable and install fzf");
     }
+    // The picker shows every candidate, so each needs its status once
+    worktree_state::inspect(list, &ctx.repo_root, StatusMode::Strict);
+    let list = &*list;
     let mut candidates: Vec<_> = list
         .non_main()
         .iter()
@@ -369,7 +390,8 @@ fn optional_git(path: &Path, args: &[&str]) -> Result<Option<String>> {
 }
 
 fn revalidate(ctx: &CommandContext, snapshot: &Snapshot) -> Result<()> {
-    let list = load(ctx, StatusMode::Strict)?;
+    let mut list = load(ctx)?;
+    inspect_strict(ctx, &mut list, &snapshot.entry.path);
     let entry = list
         .non_main()
         .iter()
