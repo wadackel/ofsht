@@ -301,6 +301,27 @@ fn dirty_locked_missing_and_foreign_members_are_refused() {
 }
 
 #[test]
+fn a_member_that_is_not_clean_is_refused_with_the_files_that_make_it_so() {
+    let f = Fixture::new();
+    let slot = f.slot("slot");
+    f.branch("feature");
+    std::fs::write(slot.join("file"), "changed").unwrap();
+    for i in 0..7 {
+        std::fs::write(slot.join(format!("generated-{i}")), "x").unwrap();
+    }
+    std::fs::write(slot.join(".env"), "ignored files are not listed").unwrap();
+    let out = f.run(&["switch", "feature", "--in", "slot"]);
+    refused(&out);
+    let message = stderr(&out);
+    assert!(message.contains("Worktree is not clean"), "{message}");
+    assert!(message.contains(" M file"), "{message}");
+    assert!(message.contains("?? generated-0"), "{message}");
+    assert!(message.contains("... and 3 more"), "{message}");
+    assert!(!message.contains(".env"), "{message}");
+    assert!(!message.contains("generated-6"), "{message}");
+}
+
+#[test]
 fn same_repository_alias_cannot_repurpose_main_or_another_member() {
     for main in [true, false] {
         let f = Fixture::new();
@@ -328,6 +349,70 @@ fn detached_only_commits_need_a_shared_reference() {
     f.git(&f.repo, &["tag", "saved", &detached]);
     navigates(&f.run(&["switch", "feature", "--in", "slot"]), &slot);
     assert_eq!(f.head("saved"), detached);
+}
+
+#[test]
+fn git_refusals_that_change_nothing_are_not_reported_as_incomplete_checkouts() {
+    let f = Fixture::new();
+    let slot = f.slot("slot");
+    let before = f.head("slot");
+    let out = f.run(&["switch", "nosuchbranch", "--in", "slot"]);
+    refused(&out);
+    let message = stderr(&out);
+    assert!(message.contains("the worktree is unchanged"), "{message}");
+    assert!(message.contains("invalid reference"), "{message}");
+    assert!(!message.contains("Inspect the worktree"), "{message}");
+
+    let sha = f.remote_commit("refs/heads/feature", true);
+    f.git(&f.repo, &["branch", "feature", &sha]);
+    std::fs::write(slot.join(".env"), "local secret").unwrap();
+    let out = f.run(&["switch", "feature", "--in", "slot"]);
+    refused(&out);
+    let message = stderr(&out);
+    assert!(message.contains("the worktree is unchanged"), "{message}");
+    assert!(message.contains(".env"), "{message}");
+    assert!(!message.contains("Inspect the worktree"), "{message}");
+    assert_eq!(f.git(&slot, &["rev-parse", "HEAD"]), before);
+}
+
+#[test]
+fn a_branch_typed_in_another_case_reaches_the_worktree_that_has_it() {
+    let f = Fixture::new();
+    let first = f.slot("slot-3");
+    let second = f.slot("slot-4");
+    f.git(&f.repo, &["config", "core.ignorecase", "true"]);
+    let before = f.head("slot-4");
+    navigates(&f.run(&["switch", "SLOT-3", "--in", "slot-4"]), &first);
+    assert_eq!(f.git(&second, &["branch", "--show-current"]), "slot-4");
+    assert_eq!(f.head("slot-4"), before);
+    assert_eq!(f.count(), 3);
+}
+
+#[test]
+fn a_branch_that_really_has_the_typed_name_is_not_folded_into_another_case() {
+    let f = Fixture::new();
+    let first = f.slot("slot-3");
+    let second = f.slot("slot-4");
+    f.git(&f.repo, &["config", "core.ignorecase", "true"]);
+    // Packed refs let two names that differ only in case exist on any filesystem
+    f.git(&f.repo, &["update-ref", "refs/heads/SLOT-3", "HEAD"]);
+    f.git(&f.repo, &["pack-refs", "--all"]);
+    let names = f.git(
+        &f.repo,
+        &["for-each-ref", "--format=%(refname)", "refs/heads"],
+    );
+    if !names.contains("refs/heads/SLOT-3") {
+        // A case-insensitive filesystem cannot hold both names
+        return;
+    }
+    let out = f.run(&["switch", "SLOT-3", "--in", "slot-4"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        format!("{}\n", second.display())
+    );
+    assert_eq!(f.git(&second, &["branch", "--show-current"]), "SLOT-3");
+    assert_eq!(f.git(&first, &["branch", "--show-current"]), "slot-3");
 }
 
 #[test]
@@ -657,6 +742,11 @@ fn git_post_checkout_failure_retains_resulting_state_without_navigation() {
     assert_eq!(f.git(&slot, &["branch", "--show-current"]), "feature");
     assert!(stderr(&out).contains("post-checkout-failed"));
     assert!(stderr(&out).contains(slot.to_str().unwrap()));
+    assert!(
+        stderr(&out).contains("Inspect the worktree"),
+        "{}",
+        stderr(&out)
+    );
 }
 
 fn install_git_shim(f: &Fixture, body: &str) {

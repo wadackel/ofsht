@@ -370,7 +370,11 @@ Verify refusals preserve dirty files, submodule changes, ignored-file collisions
 detached-only commits, locked/missing/foreign members and unfinished operations,
 including clean sequencer-only states. Redirect a registered path to main or another
 member and verify that neither is repurposed. Relative Git registration backlinks
-must still work.
+must still work. A dirty member's refusal lists up to five `git status --short`
+entries and the count of the rest. An unknown branch and an ignored-file collision
+report that the worktree is unchanged; a failing `post-checkout`
+hook reports that the checkout did not complete. With `core.ignorecase=true`,
+`switch SLOT-3 --in <other>` navigates to the worktree that has `slot-3`.
 
 `cargo test --test pool_switch` exercises local/remote branches, GitHub PR/issue
 shims, fork provenance, caller-based issue commits, hook preservation/failure, and

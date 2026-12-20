@@ -52,11 +52,7 @@ pub fn cmd_switch(
     worktree_state::inspect_where(&mut list, &ctx.repo_root, StatusMode::Skip, |entry| {
         entry.branch.is_none()
     });
-    let existing: Vec<_> = list
-        .entries()
-        .iter()
-        .filter(|entry| entry.navigation_branch() == Some(&target.branch))
-        .collect();
+    let existing = checked_out_at(&ctx, &list, &target.branch)?;
     match existing.as_slice() {
         [entry] => {
             verify_identity(
@@ -102,20 +98,73 @@ pub fn cmd_switch(
         format!("Could not revalidate the worktree after branch preparation{retained}")
     })?;
     let path = Path::new(&snapshot.entry.path);
-    checkout(
+    if let Err(error) = checkout(
         &ctx,
         path,
         &resolved,
         !matches!(target.source, Source::Plain),
-    )
-    .with_context(|| {
-        format!(
-            "Checkout did not complete at {}{retained}. Inspect the worktree before retrying",
-            path.display()
-        )
-    })?;
+    ) {
+        // Git checks for conflicts before it touches anything, so a refusal leaves the
+        // member as it was; only a worktree that differs from the snapshot needs a look
+        return Err(if revalidate(&ctx, &snapshot).is_ok() {
+            error.context(format!(
+                "Could not switch {} to {}{retained}; the worktree is unchanged",
+                path.display(),
+                resolved.branch
+            ))
+        } else {
+            error.context(format!(
+                "Checkout did not complete at {}{retained}. Inspect the worktree before retrying",
+                path.display()
+            ))
+        });
+    }
     finish_setup(&ctx, path, &resolved, verbose)?;
     print_path(&snapshot.entry.path)
+}
+
+/// The worktrees that have `branch` checked out. Git treats a name typed in another case as
+/// the same branch when told to ignore case, so it counts when no worktree has the exact
+/// name and no ref carries the typed name itself.
+fn checked_out_at<'a>(
+    ctx: &CommandContext,
+    list: &'a WorktreeList,
+    branch: &str,
+) -> Result<Vec<&'a WorktreeEntry>> {
+    let matching = |same: &dyn Fn(&str) -> bool| -> Vec<&'a WorktreeEntry> {
+        list.entries()
+            .iter()
+            .filter(|entry| entry.navigation_branch().is_some_and(same))
+            .collect()
+    };
+    let exact = matching(&|name| name == branch);
+    if !exact.is_empty() {
+        return Ok(exact);
+    }
+    let ignorecase = ctx.git.run(
+        &[
+            "config",
+            "--type=bool",
+            "--default",
+            "false",
+            "core.ignorecase",
+        ],
+        Some(&ctx.repo_root),
+    )?;
+    if ignorecase.trim() != "true" {
+        return Ok(exact);
+    }
+    // Ref names that differ only in case can coexist (packed refs, reftable); a ref that
+    // really has the typed name is a different branch, not the same one in another case
+    let typed = format!("refs/heads/{branch}");
+    let real = ctx
+        .git
+        .for_each_ref(&[&typed], "%(refname)", Some(&ctx.repo_root))?;
+    if real.lines().any(|name| name == typed) {
+        return Ok(exact);
+    }
+    let folded = branch.to_lowercase();
+    Ok(matching(&|name| name.to_lowercase() == folded))
 }
 
 fn finish_setup(
@@ -301,7 +350,12 @@ fn reusable(ctx: &CommandContext, entry: &WorktreeEntry) -> Result<Snapshot> {
         bail!("Cannot inspect worktree {}: {error}", entry.path);
     }
     if state.dirty != Some(false) {
-        bail!("Worktree is not clean: {}", entry.path);
+        let files = state.dirty_paths.summary();
+        bail!(
+            "Worktree is not clean: {}{}{files}",
+            entry.path,
+            if files.is_empty() { "" } else { "\n" }
+        );
     }
     let admin = verify_identity(ctx, entry, false)?;
     if admin.join("sequencer").try_exists()? {

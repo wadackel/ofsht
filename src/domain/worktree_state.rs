@@ -25,6 +25,39 @@ impl Operation {
     }
 }
 
+/// The first few entries of `git status --short` for a dirty worktree, and how many there are
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DirtyPaths {
+    pub first: Vec<String>,
+    pub total: usize,
+}
+
+impl DirtyPaths {
+    pub const SHOWN: usize = 5;
+
+    /// Count an entry, rendering it only while the shown list has room
+    pub fn push_with(&mut self, entry: impl FnOnce() -> String) {
+        if self.first.len() < Self::SHOWN {
+            self.first.push(entry());
+        }
+        self.total += 1;
+    }
+
+    /// One line per shown entry, then the number left out
+    #[must_use]
+    pub fn summary(&self) -> String {
+        let mut lines: Vec<String> = self
+            .first
+            .iter()
+            .map(|entry| format!("  {entry}"))
+            .collect();
+        if self.total > self.first.len() {
+            lines.push(format!("  ... and {} more", self.total - self.first.len()));
+        }
+        lines.join("\n")
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WorktreeState {
     pub locked: Option<String>,
@@ -33,6 +66,7 @@ pub struct WorktreeState {
     pub operation_branch: Option<String>,
     pub missing: bool,
     pub dirty: Option<bool>,
+    pub dirty_paths: DirtyPaths,
     pub upstream: Option<String>,
     pub ahead: Option<u64>,
     pub behind: Option<u64>,

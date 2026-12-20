@@ -392,6 +392,14 @@ must be reachable from a shared branch, tag, or remote reference before that mem
 can be reused. The main worktree remains the source of hook copies and links.
 Without `--in`, selection requires a terminal and fzf; cancellation changes nothing.
 
+A member that is not clean is refused with the first few files from `git status`
+and a count of the rest. Files that your create hooks write into the worktree must
+be ignored (for example listed in `.gitignore`); otherwise the member becomes dirty
+after the first switch and cannot be reused. On a case-insensitive filesystem
+(`core.ignorecase=true`), a branch typed in another case, such as `SLOT-3` for
+`slot-3`, reaches the worktree that has it checked out instead of being checked out a
+second time.
+
 Plain branch names follow Git's normal local-branch and remote-guess behavior;
 an unknown branch is not created from the selected member's current HEAD. A new
 `issue-N` branch starts from the caller's captured commit. PR branches retain the
@@ -399,7 +407,10 @@ same fork association and local-commit protection as `add`.
 
 After checkout, `hooks.create` runs with the new branch context. Copies preserve
 edited destinations and links skip tracked files, as with `sync`. An ignored file
-that checkout would overwrite causes refusal. Successful switching prints the path
+that checkout would overwrite causes refusal. When Git refuses before changing
+anything, such as for an unknown reference or an ignored file in the way, the error
+says the worktree is unchanged; only a checkout that stopped partway asks you to
+inspect it. Successful switching prints the path
 for shell navigation. Hook failures retain the switched worktree, return an error,
 and can be retried with `ofsht sync <worktree>`. Fetches or safe fast-forwards completed
 before a later failure are retained and reported; no automatic rollback is attempted.
