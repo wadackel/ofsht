@@ -9,6 +9,7 @@ use chrono_humanize::{Accuracy, HumanTime, Tense};
 use crate::color;
 use crate::domain::worktree::WorktreeEntry;
 use crate::path_utils::display_path;
+use crate::text_width::{display_width, padding_to};
 
 /// Worktree display information including commit time
 struct WorktreeDisplay {
@@ -18,6 +19,18 @@ struct WorktreeDisplay {
     branch: String,
     timestamp: String,
     is_active: bool,
+}
+
+/// Commit age as shown in the time column
+///
+/// `chrono-humanize` collapses anything up to 10 seconds into "now", which reads
+/// as "now ago" once the past tense is appended.
+fn format_commit_age(age: chrono::Duration) -> String {
+    if age.num_seconds().abs() <= 10 {
+        "just now".to_string()
+    } else {
+        HumanTime::from(age).to_text_en(Accuracy::Rough, Tense::Past)
+    }
 }
 
 /// Format worktree entries as a table with aligned columns
@@ -65,10 +78,7 @@ pub fn format_worktree_table(
         let branch = entry.branch_label();
         let mut timestamp = commit_time.as_ref().map_or_else(
             || "–".to_string(),
-            |dt| {
-                let duration = now.signed_duration_since(*dt);
-                HumanTime::from(duration).to_text_en(Accuracy::Rough, Tense::Past)
-            },
+            |dt| format_commit_age(now.signed_duration_since(*dt)),
         );
 
         let markers = entry.state.markers();
@@ -91,19 +101,27 @@ pub fn format_worktree_table(
     let max_path_width = if show_path {
         displays
             .iter()
-            .filter_map(|d| d.path.as_ref().map(std::string::String::len))
+            .filter_map(|d| d.path.as_deref().map(display_width))
             .max()
             .unwrap_or(0)
     } else {
         0
     };
-    let max_hash_width = displays.iter().map(|d| d.hash.len()).max().unwrap_or(0);
-    let max_name_width = displays
+    let max_hash_width = displays
         .iter()
-        .filter_map(|d| d.name.as_ref().map(std::string::String::len))
+        .map(|d| display_width(&d.hash))
         .max()
         .unwrap_or(0);
-    let max_branch_width = displays.iter().map(|d| d.branch.len()).max().unwrap_or(0);
+    let max_name_width = displays
+        .iter()
+        .filter_map(|d| d.name.as_deref().map(display_width))
+        .max()
+        .unwrap_or(0);
+    let max_branch_width = displays
+        .iter()
+        .map(|d| display_width(&d.branch))
+        .max()
+        .unwrap_or(0);
 
     // Format lines with padding and colors
     displays
@@ -130,24 +148,24 @@ pub fn format_worktree_table(
             let colored_timestamp = color_mode.colorize_secondary(&d.timestamp);
 
             // Manual padding (format! doesn't work correctly with ANSI codes)
-            let hash_padding = " ".repeat(max_hash_width.saturating_sub(d.hash.len()));
-            let branch_padding = " ".repeat(max_branch_width.saturating_sub(d.branch.len()));
+            let hash_padding = padding_to(&d.hash, max_hash_width);
+            let branch_padding = padding_to(&d.branch, max_branch_width);
 
             if show_path {
                 let colored_path = d.path.as_ref().unwrap();
                 let path_padding =
-                    " ".repeat(max_path_width.saturating_sub(colored_path.len()));
+                    padding_to(colored_path, max_path_width);
 
                 // Format name with padding
                 let name_str = d.name.as_deref().unwrap_or("");
                 let name_padding =
-                    " ".repeat(max_name_width.saturating_sub(name_str.len()));
+                    padding_to(name_str, max_name_width);
 
                 format!("{marker} {colored_path}{path_padding}  {}{hash_padding}  {name_str}{name_padding}  {colored_branch}{branch_padding}  {colored_timestamp}", d.hash)
             } else if max_name_width > 0 {
                 let name_str = d.name.as_deref().unwrap_or("");
                 let name_padding =
-                    " ".repeat(max_name_width.saturating_sub(name_str.len()));
+                    padding_to(name_str, max_name_width);
 
                 format!("{marker} {}{hash_padding}  {name_str}{name_padding}  {colored_branch}{branch_padding}  {colored_timestamp}", d.hash)
             } else {
@@ -162,6 +180,73 @@ pub fn format_worktree_table(
 mod tests {
     use super::*;
     use crate::domain::worktree_state::WorktreeState;
+
+    #[test]
+    fn commit_age_under_ten_seconds_reads_just_now() {
+        for secs in [0, 3, 10] {
+            assert_eq!(
+                format_commit_age(chrono::Duration::seconds(secs)),
+                "just now"
+            );
+        }
+    }
+
+    #[test]
+    fn commit_age_past_ten_seconds_keeps_ago_form() {
+        assert_eq!(
+            format_commit_age(chrono::Duration::seconds(11)),
+            "11 seconds ago"
+        );
+        assert_eq!(format_commit_age(chrono::Duration::hours(3)), "3 hours ago");
+    }
+
+    #[test]
+    fn table_columns_align_by_display_width_with_wide_names() {
+        let entry = |path: &str, branch: &str| WorktreeEntry {
+            path: path.to_string(),
+            branch: Some(branch.to_string()),
+            hash: Some("a1b2c3d4".to_string()),
+            is_active: false,
+            state: WorktreeState::default(),
+        };
+        let entries = vec![
+            entry("/p/main", "main"),
+            entry("/p/テスト", "feat/テスト"),
+            entry("/p/slot-1", "slot-1"),
+        ];
+        let names = vec![
+            "@".to_string(),
+            "feat/テスト".to_string(),
+            "slot-1".to_string(),
+        ];
+        let commit_times = vec![None, None, None];
+
+        for show_path in [false, true] {
+            let lines = format_worktree_table(
+                &entries,
+                &commit_times,
+                show_path,
+                crate::color::ColorMode::Never,
+                Some(&names),
+            );
+            // Characters before the time column, counted as terminal columns:
+            // each wide character takes two, so bytes would give a different count.
+            let columns: Vec<usize> = lines
+                .iter()
+                .map(|l| {
+                    let before = &l[..l.find('–').unwrap()];
+                    before
+                        .chars()
+                        .map(|c| if c.is_ascii() { 1 } else { 2 })
+                        .sum()
+                })
+                .collect();
+            assert!(
+                columns.windows(2).all(|w| w[0] == w[1]),
+                "show_path={show_path}: {lines:#?}"
+            );
+        }
+    }
 
     #[test]
     fn test_format_worktree_table_default_no_path() {
