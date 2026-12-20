@@ -11,6 +11,7 @@ mod path_utils;
 mod service;
 mod shell_completion;
 mod stdin;
+mod text_width;
 
 use anyhow::Result;
 use clap::{CommandFactory, Parser};

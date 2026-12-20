@@ -628,6 +628,7 @@ dependencies = [
  "temp-env",
  "tempfile",
  "toml",
+ "unicode-width",
  "walkdir",
 ]
 

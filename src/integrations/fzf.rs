@@ -7,6 +7,7 @@ use std::process::{Command, Stdio};
 
 use crate::domain::worktree::WorktreeList;
 use crate::path_utils::display_path;
+use crate::text_width::{display_width, padding_to};
 
 const PREVIEW_COMMAND: &str = r#"sh -c 'p=$(printf "%b/." "$1"); git -C "$p" status --short --branch; printf "\n"; git -C "$p" log --oneline -n 10' sh {2}"#;
 
@@ -220,12 +221,12 @@ pub(crate) fn format_worktree_items(list: &WorktreeList, root: Option<&Path>) ->
     // Pass 2: Calculate column widths and format display strings
     let max_name_width = display_entries
         .iter()
-        .map(|(n, _, _)| n.len())
+        .map(|(n, _, _)| display_width(n))
         .max()
         .unwrap_or(0);
     let max_branch_width = display_entries
         .iter()
-        .map(|(_, b, _)| b.len())
+        .map(|(_, b, _)| display_width(b))
         .max()
         .unwrap_or(0);
 
@@ -233,8 +234,8 @@ pub(crate) fn format_worktree_items(list: &WorktreeList, root: Option<&Path>) ->
         .into_iter()
         .zip(entries.iter())
         .map(|((name, branch, path), entry)| {
-            let name_padding = " ".repeat(max_name_width.saturating_sub(name.len()));
-            let branch_padding = " ".repeat(max_branch_width.saturating_sub(branch.len()));
+            let name_padding = padding_to(&name, max_name_width);
+            let branch_padding = padding_to(&branch, max_branch_width);
 
             // Last column (path) has no padding to avoid trailing whitespace
             let display = format!("{name}{name_padding} · {branch}{branch_padding} · {path}");
@@ -253,6 +254,31 @@ mod tests {
 
     fn format_items(porcelain: &str, root: Option<&Path>) -> Vec<FzfItem> {
         format_worktree_items(&WorktreeList::parse(porcelain, None), root)
+    }
+
+    #[test]
+    fn items_align_by_display_width_with_wide_names() {
+        let porcelain = "worktree /repo\nHEAD aaaaaaaa\nbranch refs/heads/main\n\nworktree /repo-worktrees/feat/テスト\nHEAD bbbbbbbb\nbranch refs/heads/feat/テスト\n\nworktree /repo-worktrees/slot-1\nHEAD cccccccc\nbranch refs/heads/slot-1\n\n";
+        let items = format_items(porcelain, Some(Path::new("/repo-worktrees")));
+        let columns: Vec<(usize, usize)> = items
+            .iter()
+            .map(|item| {
+                let width = |text: &str| -> usize {
+                    text.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum()
+                };
+                let first = item.display.find(" · ").unwrap();
+                let second = item.display.rfind(" · ").unwrap();
+                (
+                    width(&item.display[..first]),
+                    width(&item.display[..second]),
+                )
+            })
+            .collect();
+        assert!(
+            columns.windows(2).all(|w| w[0] == w[1]),
+            "{:#?}",
+            items.iter().map(|i| &i.display).collect::<Vec<_>>()
+        );
     }
 
     #[test]

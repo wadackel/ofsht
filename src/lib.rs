@@ -11,6 +11,7 @@ mod output;
 pub mod path_utils;
 pub mod service;
 pub mod stdin;
+pub mod text_width;
 
 // Integration modules
 pub mod integrations;
