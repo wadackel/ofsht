@@ -5,7 +5,7 @@
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 
-use crate::domain::worktree::{NameResolution, WorktreeEntry, WorktreeList};
+use crate::domain::worktree::{bare_main_worktree, NameResolution, WorktreeEntry, WorktreeList};
 use crate::integrations::git::{GitClient, RealGitClient};
 use crate::path_utils::{canonicalize_allow_missing, display_path};
 
@@ -52,12 +52,7 @@ pub fn get_main_repo_root() -> Result<PathBuf> {
         .filter(|parent| git_dir_at(parent).as_deref() == Some(common_dir.as_path()));
 
     let porcelain = git.list_worktrees(None)?;
-    let first_block = porcelain.split("\n\n").next().unwrap_or_default();
-    if first_block.lines().any(|line| line == "bare") {
-        let path = first_block
-            .lines()
-            .find_map(|line| line.strip_prefix("worktree "))
-            .unwrap_or_default();
+    if let Some(path) = bare_main_worktree(&porcelain) {
         return parent_root.map(Path::to_path_buf).ok_or_else(|| {
             anyhow::anyhow!(
                 "Bare repositories are not supported unless kept as <root>/.git or behind a <root>/.git file: {path}"

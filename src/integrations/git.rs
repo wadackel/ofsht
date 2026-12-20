@@ -291,7 +291,8 @@ impl GitClient for RealGitClient {
 
     fn list_worktrees(&self, dir: Option<&Path>) -> Result<String> {
         let mut cmd = build_command(dir);
-        cmd.args(["worktree", "list", "--porcelain"]);
+        // `-z` keeps a path containing a newline in one field
+        cmd.args(["worktree", "list", "--porcelain", "-z"]);
         run_capturing(cmd, "worktree list")
     }
 

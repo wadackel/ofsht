@@ -348,20 +348,41 @@ fn directory_name(entry: &WorktreeEntry) -> Option<&str> {
         .and_then(|name| name.to_str())
 }
 
+/// Records of `git worktree list --porcelain`, each as its fields
+///
+/// Both the line format and the NUL-delimited `-z` format are accepted; only the latter
+/// keeps a path with a newline in one field.
+#[must_use]
+pub fn porcelain_records(porcelain: &str) -> Vec<Vec<&str>> {
+    let separator = if porcelain.contains('\0') { '\0' } else { '\n' };
+    let mut records = vec![Vec::new()];
+    for field in porcelain.split(separator) {
+        if field.is_empty() {
+            if records.last().is_some_and(|record| !record.is_empty()) {
+                records.push(Vec::new());
+            }
+        } else if let Some(record) = records.last_mut() {
+            record.push(field);
+        }
+    }
+    records.retain(|record| !record.is_empty());
+    records
+}
+
 /// Paths of the worktrees that `git worktree list --porcelain` reports as locked
 #[must_use]
 pub fn locked_paths(porcelain: &str) -> Vec<String> {
-    porcelain
-        .split("\n\n")
-        .filter(|block| {
-            block
-                .lines()
-                .any(|line| line == "locked" || line.starts_with("locked "))
+    porcelain_records(porcelain)
+        .into_iter()
+        .filter(|record| {
+            record
+                .iter()
+                .any(|field| *field == "locked" || field.starts_with("locked "))
         })
-        .filter_map(|block| {
-            block
-                .lines()
-                .find_map(|line| line.strip_prefix("worktree "))
+        .filter_map(|record| {
+            record
+                .iter()
+                .find_map(|field| field.strip_prefix("worktree "))
                 .map(str::to_string)
         })
         .collect()
@@ -370,17 +391,33 @@ pub fn locked_paths(porcelain: &str) -> Vec<String> {
 /// Path and full HEAD of each worktree that `git worktree list --porcelain` reports as detached
 #[must_use]
 pub fn detached_heads(porcelain: &str) -> Vec<(String, String)> {
-    porcelain
-        .split("\n\n")
-        .filter(|block| block.lines().any(|line| line == "detached"))
-        .filter_map(|block| {
-            let path = block
-                .lines()
-                .find_map(|line| line.strip_prefix("worktree "))?;
-            let head = block.lines().find_map(|line| line.strip_prefix("HEAD "))?;
+    porcelain_records(porcelain)
+        .into_iter()
+        .filter(|record| record.contains(&"detached"))
+        .filter_map(|record| {
+            let path = record
+                .iter()
+                .find_map(|field| field.strip_prefix("worktree "))?;
+            let head = record
+                .iter()
+                .find_map(|field| field.strip_prefix("HEAD "))?;
             Some((path.to_string(), head.to_string()))
         })
         .collect()
+}
+
+/// Whether the first worktree `git worktree list --porcelain` reports is a bare repository,
+/// with its path
+#[must_use]
+pub fn bare_main_worktree(porcelain: &str) -> Option<String> {
+    let record = porcelain_records(porcelain).into_iter().next()?;
+    record.contains(&"bare").then(|| {
+        record
+            .iter()
+            .find_map(|field| field.strip_prefix("worktree "))
+            .unwrap_or_default()
+            .to_string()
+    })
 }
 
 /// The path `worktree.dir` gives a worktree for `branch`
@@ -1087,6 +1124,38 @@ mod tests {
                 "0123456789abcdef0123456789abcdef01234567".to_string()
             )]
         );
+    }
+
+    #[test]
+    fn test_nul_delimited_records_keep_a_newline_in_the_path() {
+        let porcelain = "worktree /repo\0HEAD aaa\0branch refs/heads/main\0\0worktree /w/nl\nx\0HEAD 0123456789abcdef0123456789abcdef01234567\0detached\0locked why\nnot\0\0";
+        assert_eq!(locked_paths(porcelain), ["/w/nl\nx"]);
+        assert_eq!(
+            detached_heads(porcelain),
+            [(
+                "/w/nl\nx".to_string(),
+                "0123456789abcdef0123456789abcdef01234567".to_string()
+            )]
+        );
+        let list = WorktreeList::parse(porcelain, None);
+        assert_eq!(list.non_main()[0].path, "/w/nl\nx");
+    }
+
+    #[test]
+    fn test_bare_main_worktree_reads_either_format() {
+        assert_eq!(
+            bare_main_worktree("worktree /r.git\nbare\n\nworktree /w\nHEAD a\n\n"),
+            Some("/r.git".to_string())
+        );
+        assert_eq!(
+            bare_main_worktree("worktree /r\n.git\0bare\0\0worktree /w\0HEAD a\0\0"),
+            Some("/r\n.git".to_string())
+        );
+        assert_eq!(
+            bare_main_worktree("worktree /r\nHEAD a\nbranch refs/heads/m\n\nworktree /w\nbare\n"),
+            None
+        );
+        assert_eq!(bare_main_worktree(""), None);
     }
 
     #[test]
