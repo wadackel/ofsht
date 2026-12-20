@@ -469,6 +469,7 @@ fn status_follows_submodule_ignore_configuration() {
     assert_eq!(row(&f.json(true), &slot)["state"]["dirty"], false);
 }
 
+#[cfg(unix)]
 #[test]
 fn status_runs_plain_git_status_without_overrides() {
     let f = Fixture::new();
