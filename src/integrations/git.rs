@@ -36,6 +36,15 @@ pub trait GitClient {
         dir: Option<&Path>,
     ) -> Result<()>;
 
+    /// Run `git branch -- <branch> [<start_point>]`, with `--no-track` where
+    /// `create_worktree` would pass it.
+    fn create_branch(
+        &self,
+        branch: &str,
+        start_point: Option<&str>,
+        dir: Option<&Path>,
+    ) -> Result<()>;
+
     /// Run `git worktree add --detach <path> [<start_point>]`.
     fn create_detached_worktree(
         &self,
@@ -246,6 +255,18 @@ fn auto_setup_merge_unset(dir: Option<&Path>) -> bool {
     cmd.output().is_ok_and(|out| out.status.code() == Some(1))
 }
 
+impl RealGitClient {
+    /// Whether a branch from the remote-tracking `start` must not track it: one with another
+    /// name, while `branch.autoSetupMerge` is unset
+    fn needs_no_track(&self, branch: &str, start: &str, dir: Option<&Path>) -> bool {
+        auto_setup_merge_unset(dir)
+            && matches!(
+                self.remote_tracking(start, dir),
+                Some(RemoteTracking::Branch(name)) if name != branch
+            )
+    }
+}
+
 impl GitClient for RealGitClient {
     fn create_worktree(
         &self,
@@ -258,12 +279,7 @@ impl GitClient for RealGitClient {
         cmd.arg("worktree").arg("add");
 
         if let Some(start) = start_point {
-            if auto_setup_merge_unset(dir)
-                && matches!(
-                    self.remote_tracking(start, dir),
-                    Some(RemoteTracking::Branch(name)) if name != branch
-                )
-            {
+            if self.needs_no_track(branch, start, dir) {
                 cmd.arg("--no-track");
             }
             cmd.arg("-b").arg(branch).arg(path).arg(start);
@@ -274,6 +290,22 @@ impl GitClient for RealGitClient {
         }
 
         run_capturing(cmd, "worktree add")?;
+        Ok(())
+    }
+
+    fn create_branch(
+        &self,
+        branch: &str,
+        start_point: Option<&str>,
+        dir: Option<&Path>,
+    ) -> Result<()> {
+        let mut cmd = build_command(dir);
+        cmd.arg("branch");
+        if start_point.is_some_and(|start| self.needs_no_track(branch, start, dir)) {
+            cmd.arg("--no-track");
+        }
+        cmd.arg("--").arg(branch).args(start_point);
+        run_capturing(cmd, "branch")?;
         Ok(())
     }
 
@@ -479,6 +511,15 @@ pub mod tests {
             if self.create_should_fail {
                 anyhow::bail!("Mock git create worktree failure");
             }
+            Ok(())
+        }
+
+        fn create_branch(
+            &self,
+            _branch: &str,
+            _start_point: Option<&str>,
+            _dir: Option<&Path>,
+        ) -> Result<()> {
             Ok(())
         }
 

@@ -374,7 +374,7 @@ The `add` command accepts an optional `start_point` argument:
   - `ofsht add feature develop` → creates from develop branch
   - `ofsht add feature v1.0.0` → creates from tag v1.0.0
   - `ofsht add feature origin/main` → creates from remote branch
-- Implementation: Passes start point directly to `git worktree add -b <branch> <path> [start-point]`
+- Implementation: Creates a new branch with `git branch -- <branch> [start-point]`, then runs `git worktree add <path> <branch>`; when that fails, the branch is deleted again unless a worktree holds it or it moved. An unborn repository keeps `git worktree add -b <branch> <path>`
 - Error handling: Git validates the start point and returns errors for invalid refs
 
 ### Shell Integration (wtp-style)

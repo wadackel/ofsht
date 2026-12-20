@@ -81,13 +81,17 @@ where
                 anyhow::bail!(invalid());
             }
         }
+        let branch_existed = if req.detach {
+            false
+        } else {
+            check_branch_name(&self.git_client, req.branch, req.repo_root)?;
+            self.git_client
+                .branch_exists(req.branch, Some(req.repo_root))?
+        };
         let porcelain = self.git_client.list_worktrees(Some(req.repo_root))?;
         let list = WorktreeList::parse(&porcelain, None);
         if req.start_point.is_none() && !req.detach {
-            if self
-                .git_client
-                .branch_exists(req.branch, Some(req.repo_root))?
-            {
+            if branch_existed {
                 refuse_branch_in_use(req, &porcelain, &list)?;
             } else {
                 match self.git_client.remote_tracking(req.branch, Some(req.repo_root)) {
@@ -108,7 +112,27 @@ where
         if req.detach {
             self.git_client
                 .create_detached_worktree(&worktree_path, req.start_point, Some(dir))?;
+        } else if let Some(commit) = (!branch_existed)
+            .then(|| self.new_branch_commit(req.start_point, dir))
+            .flatten()
+        {
+            let created = CreatedBranch {
+                commit,
+                owns_config: self.branch_config_absent(req.branch, req.repo_root),
+            };
+            // The branch first, apart from the worktree: when `worktree add -b` fails, a branch
+            // left behind may be another `ofsht add` running at the same time
+            self.git_client
+                .create_branch(req.branch, req.start_point, Some(dir))?;
+            if let Err(err) =
+                self.git_client
+                    .create_worktree(req.branch, &worktree_path, None, Some(dir))
+            {
+                return Err(self.discard_created_branch(req, &worktree_path, &created, err));
+            }
         } else {
+            // An existing branch, or a start that does not resolve to a commit (an unborn
+            // repository, which `worktree add -b` turns into an orphan branch)
             self.git_client.create_worktree(
                 req.branch,
                 &worktree_path,
@@ -125,6 +149,112 @@ where
 
         Ok(worktree_path)
     }
+
+    /// The commit a new branch from `start_point` (or `HEAD`) in `dir` points to
+    fn new_branch_commit(&self, start_point: Option<&str>, dir: &Path) -> Option<String> {
+        let start = format!("{}^{{commit}}", start_point.unwrap_or("HEAD"));
+        self.git_client
+            .run(&["rev-parse", "--verify", "--quiet", &start], Some(dir))
+            .ok()
+            .map(|out| out.trim().to_string())
+    }
+
+    /// Whether the repository's own config has no `branch.<name>.*` key, read as false on error
+    fn branch_config_absent(&self, name: &str, repo_root: &Path) -> bool {
+        let section = format!("branch.{name}");
+        // The variable is after the last dot, since a branch name may itself contain dots
+        self.git_client
+            .run(
+                &["config", "--local", "--name-only", "--list"],
+                Some(repo_root),
+            )
+            .is_ok_and(|keys| {
+                !keys.lines().any(|key| {
+                    key.rsplit_once('.')
+                        .is_some_and(|(head, _)| head == section)
+                })
+            })
+    }
+
+    /// After `git worktree add` failed, delete the branch this command created for it, unless a
+    /// worktree holds it
+    ///
+    /// A failing post-checkout hook fails the command after the worktree is in place, and then
+    /// the branch is the worktree's and stays; when that cannot be read, nothing is deleted.
+    /// `update-ref` with the expected commit rather than `branch -D`, so that a branch moved or
+    /// given new commits meanwhile survives.
+    fn discard_created_branch(
+        &self,
+        req: &CreateWorktreeRequest<'_>,
+        path: &Path,
+        created: &CreatedBranch,
+        err: anyhow::Error,
+    ) -> anyhow::Error {
+        let commit = created.commit.as_str();
+        let repo = Some(req.repo_root);
+        let Ok(porcelain) = self.git_client.list_worktrees(repo) else {
+            return err.context(format!(
+                "Kept branch {}: could not list worktrees to see whether one uses it",
+                req.branch
+            ));
+        };
+        if WorktreeList::parse(&porcelain, None)
+            .entries()
+            .iter()
+            .any(|entry| entry.branch.as_deref() == Some(req.branch))
+        {
+            return err.context(format!(
+                "git worktree add failed after creating the worktree at {}",
+                display_path(&canonicalize_allow_missing(path))
+            ));
+        }
+        let reference = format!("refs/heads/{}", req.branch);
+        if self
+            .git_client
+            .run(&["update-ref", "-d", &reference, commit], repo)
+            .is_err()
+        {
+            return err.context(format!(
+                "Kept branch {}: could not delete it at {commit}, where ofsht created it",
+                req.branch
+            ));
+        }
+        // An upstream left here would pass to the next branch of that name. Only a section that
+        // `git branch` started, since keys set before would be the user's
+        if created.owns_config {
+            let section = format!("branch.{}", req.branch);
+            let _ = self
+                .git_client
+                .run(&["config", "--remove-section", &section], repo);
+        }
+        err
+    }
+}
+
+/// A branch `WorktreeService::create` made for a worktree it has not created yet
+struct CreatedBranch {
+    /// The commit the branch was made at
+    commit: String,
+    /// Whether the repository had no `branch.<name>.*` config before the branch was made
+    owns_config: bool,
+}
+
+/// Fail unless `name` can be the name of a new branch, which ofsht can also address
+///
+/// `@` names the main worktree in ofsht, and a leading `-` would reach git as an option.
+/// `refs/heads/<name>` rather than `--branch`, which would expand `@{-N}` instead of refusing it.
+pub fn check_branch_name(git: &impl GitClient, name: &str, dir: &Path) -> Result<()> {
+    let invalid = || anyhow::anyhow!("Invalid branch name: {name:?}");
+    if name.starts_with('-') || matches!(name, "@" | "HEAD") {
+        return Err(invalid());
+    }
+    // check-ref-format reports nothing on stderr, so git's error would add only noise
+    git.run(
+        &["check-ref-format", &format!("refs/heads/{name}")],
+        Some(dir),
+    )
+    .map_err(|_| invalid())?;
+    Ok(())
 }
 
 /// Fail before `git worktree add` when another worktree has `req.branch` checked out,
@@ -173,8 +303,8 @@ fn refuse_branch_in_use(
 /// Fail before `git worktree add` when `path` is inside, contains, or is an existing worktree
 /// other than the main one, whose directory still exists
 ///
-/// Git creates the new branch before it refuses a non-empty directory, so the containing and
-/// same-path cases would leave that branch behind.
+/// Git refuses the containing and same-path cases only with "already exists", which does not
+/// say that the directory is a worktree.
 fn refuse_nesting(req: &CreateWorktreeRequest<'_>, path: &Path, list: &WorktreeList) -> Result<()> {
     let clash = list
         .non_main()
