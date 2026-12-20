@@ -671,6 +671,20 @@ fn unknown_status_is_not_a_reuse_candidate() {
 }
 
 #[test]
+fn switch_status_is_plain_and_counts_every_submodule_change() {
+    let f = Fixture::new();
+    let slot = f.slot("slot");
+    f.branch("feature");
+    install_git_shim(
+        &f,
+        "case \" $* \" in *\" status \"*) case \"$*\" in *--no-optional-locks*) echo \"unexpected lock-free status: $*\" >&2; exit 9;; esac; case \"$*\" in *--ignore-submodules=none*) ;; *) echo \"missing strict submodules: $*\" >&2; exit 9;; esac;; esac",
+    );
+    let out = f.run(&["switch", "feature", "--in", "slot"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(f.git(&slot, &["branch", "--show-current"]), "feature");
+}
+
+#[test]
 fn changed_member_head_after_fetch_is_not_overridden() {
     let f = Fixture::new();
     let slot = f.slot("slot");

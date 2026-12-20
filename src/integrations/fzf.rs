@@ -184,7 +184,11 @@ pub fn is_fzf_available() -> bool {
 pub fn build_worktree_items(porcelain_output: &str, root: Option<&Path>) -> Vec<FzfItem> {
     let mut list = WorktreeList::parse(porcelain_output, None);
     if let Some(repo) = list.main().map(|entry| PathBuf::from(&entry.path)) {
-        crate::integrations::git::worktree_state::inspect(&mut list, &repo, true);
+        crate::integrations::git::worktree_state::inspect(
+            &mut list,
+            &repo,
+            crate::integrations::git::worktree_state::StatusMode::Reported,
+        );
     }
     format_worktree_items(&list, root)
 }

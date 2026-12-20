@@ -12,6 +12,7 @@ use crate::domain::worktree::{NameResolution, WorktreeEntry, WorktreeList};
 use crate::hooks::{self, FilePolicy, HookContext};
 use crate::integrations::fzf::{self, FzfPicker};
 use crate::integrations::gh::{self, GhClient, PrInfo};
+use crate::integrations::git::worktree_state::StatusMode;
 use crate::integrations::git::{worktree_state, GitClient, RealGitClient};
 use crate::integrations::zoxide::{self, ZoxideClient};
 
@@ -46,7 +47,7 @@ pub fn cmd_switch(
     };
     let ctx = CommandContext::new_strict(color)?;
     let target = discover(&ctx, &input)?;
-    let list = load(&ctx, false)?;
+    let list = load(&ctx, StatusMode::Skip)?;
     let existing: Vec<_> = list
         .entries()
         .iter()
@@ -82,7 +83,7 @@ pub fn cmd_switch(
     } else {
         None
     };
-    let list = load(&ctx, true)?;
+    let list = load(&ctx, StatusMode::Strict)?;
     let Some(snapshot) = select_member(&ctx, &list, member)? else {
         return Ok(());
     };
@@ -198,9 +199,9 @@ fn discover(ctx: &CommandContext, input: &str) -> Result<Target> {
     Ok(target)
 }
 
-fn load(ctx: &CommandContext, full_status: bool) -> Result<WorktreeList> {
+fn load(ctx: &CommandContext, status: StatusMode) -> Result<WorktreeList> {
     let mut list = WorktreeList::parse(&RealGitClient::worktree_listing_z(&ctx.repo_root)?, None);
-    worktree_state::inspect(&mut list, &ctx.repo_root, full_status);
+    worktree_state::inspect(&mut list, &ctx.repo_root, status);
     Ok(list)
 }
 
@@ -368,7 +369,7 @@ fn optional_git(path: &Path, args: &[&str]) -> Result<Option<String>> {
 }
 
 fn revalidate(ctx: &CommandContext, snapshot: &Snapshot) -> Result<()> {
-    let list = load(ctx, true)?;
+    let list = load(ctx, StatusMode::Strict)?;
     let entry = list
         .non_main()
         .iter()
