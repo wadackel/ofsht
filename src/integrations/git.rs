@@ -44,7 +44,10 @@ pub trait GitClient {
         dir: Option<&Path>,
     ) -> Result<()>;
 
-    /// Run `git worktree list --porcelain`.
+    /// Run `git worktree list --porcelain -z` and return the NUL-delimited output.
+    ///
+    /// Read it with `WorktreeList::parse`, `locked_paths`, `detached_heads` or
+    /// `bare_main_worktree`; splitting on newlines cuts a path that contains one.
     fn list_worktrees(&self, dir: Option<&Path>) -> Result<String>;
 
     /// Run `git worktree remove <path>`, with `--force` when `force`.
@@ -291,7 +294,8 @@ impl GitClient for RealGitClient {
 
     fn list_worktrees(&self, dir: Option<&Path>) -> Result<String> {
         let mut cmd = build_command(dir);
-        cmd.args(["worktree", "list", "--porcelain"]);
+        // `-z` keeps a path containing a newline in one field
+        cmd.args(["worktree", "list", "--porcelain", "-z"]);
         run_capturing(cmd, "worktree list")
     }
 

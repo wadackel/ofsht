@@ -80,8 +80,8 @@ impl CommandContext {
         worktree_root_from_template(&self.config.worktree.dir, &self.repo_root)
     }
 
-    /// Run `git worktree list --porcelain` from the main repository root and
-    /// return the raw stdout. Callers parse via
+    /// Run `git worktree list --porcelain -z` from the main repository root and
+    /// return the raw NUL-delimited stdout. Callers parse via
     /// `WorktreeList::parse(&stdout, active_path)` because each handler chooses
     /// `active_path` differently (`list` uses `current_dir.as_deref()`; `cd`,
     /// `sync`, `open` use `None`).

@@ -204,7 +204,7 @@ src/
 - `cd` also accepts the main worktree's branch name and path; `rm` refuses both with `Cannot remove main worktree`
 - Read-only navigation enriches the list with a separate operation branch for rebase/bisect; the actual branch and removal/creation policy remain unchanged.
 - Readable `ls` and fzf show operation, locked, prunable and missing state. `ls --status` adds dirty/upstream divergence; fzf collects it automatically. Inspection verifies both the registered root and common Git directory with one `git rev-parse` per worktree, and failures remain unknown. Commands inspect only the worktrees they read: `cd` and `switch` look at detached worktrees (the only ones that can answer to a branch being rebased or bisected), and `switch --in` takes the status of the named worktree alone.
-- `ls --json` emits identity and state with full HEAD, absolute UTF-8 paths, and null unknowns. It uses NUL-delimited porcelain without changing mutation callers' legacy protocol. Plain piped `ls` retains its fast name-only contract.
+- `ls --json` emits identity and state with full HEAD, absolute UTF-8 paths, and null unknowns. Every worktree listing (`list_worktrees`, `ls --json`) is NUL-delimited porcelain (`-z`, Git 2.36+), so a path containing a newline stays whole; `WorktreeList::parse`, `locked_paths`, `detached_heads` and `bare_main_worktree` accept both formats. Plain piped `ls` retains its fast name-only contract.
 
 **Path Template Expansion** (`commands/add.rs`, `commands/create.rs`)
 - Template variables: `{repo}` and `{branch}`

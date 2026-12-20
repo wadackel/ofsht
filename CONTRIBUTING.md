@@ -17,7 +17,7 @@ Thank you for your interest in contributing to ofsht! This document provides gui
 ### Prerequisites
 
 - [Nix](https://nixos.org/) with flakes enabled
-- Git 2.16+ (`git worktree add --no-track`)
+- Git 2.36+ (`git worktree list -z`, `git worktree add --no-track`)
 
 #### Installing Development Tools
 
