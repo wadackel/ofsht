@@ -846,8 +846,8 @@ source (COMPLETE=fish ofsht | psub)
 After setup, you'll get intelligent completions:
 - `ofsht add <TAB>` - Lists local branches
 - `ofsht add feature <TAB>` - When specifying a start point, lists branches, remote refs, and tags
-- `ofsht rm <TAB>` - Lists branch names and short worktree names
-- `ofsht cd <TAB>` - Lists branch names and short worktree names
+- `ofsht rm <TAB>` - Lists branch names and short worktree names of the linked worktrees, in `ofsht ls` order
+- `ofsht cd <TAB>` - Lists `@`, branch names and short worktree names, in `ofsht ls` order
 
 Global and subcommand flags are suggested only after the current word starts with `-` (e.g., `ofsht cd -<TAB>`).
 
