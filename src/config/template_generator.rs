@@ -3,7 +3,7 @@
 
 use crate::integrations::fzf::is_fzf_available;
 use crate::integrations::gh::{GhClient, RealGhClient};
-use crate::integrations::tmux::{RealTmuxLauncher, TmuxLauncher};
+use crate::integrations::tmux::is_tmux_installed;
 use crate::integrations::zoxide::is_zoxide_available;
 
 /// Context for template generation based on detected tool availability
@@ -20,7 +20,7 @@ pub struct TemplateContext {
     pub zoxide_available: bool,
     /// Whether fzf is available
     pub fzf_available: bool,
-    /// Whether tmux is available
+    /// Whether the tmux binary is installed
     pub tmux_available: bool,
 }
 
@@ -31,7 +31,7 @@ impl TemplateContext {
             gh_available: RealGhClient.is_available(),
             zoxide_available: is_zoxide_available(),
             fzf_available: is_fzf_available(),
-            tmux_available: RealTmuxLauncher.detect().is_ok(),
+            tmux_available: is_tmux_installed(),
         }
     }
 

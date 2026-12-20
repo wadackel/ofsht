@@ -90,9 +90,13 @@ fn valid_id(value: &str, prefix: char) -> bool {
         .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// Shown when `$TMUX` is unset; callers that have a way to opt out append it.
+pub const NOT_IN_TMUX: &str =
+    "tmux integration requires running inside a tmux session; try again from a tmux pane";
+
 impl Session {
     pub fn current() -> Result<Self> {
-        let tmux = std::env::var_os("TMUX").context("tmux integration requires running inside a tmux session; try again from a tmux pane or use --no-tmux to disable")?;
+        let tmux = std::env::var_os("TMUX").context(NOT_IN_TMUX)?;
         let fields: Vec<_> = tmux.as_encoded_bytes().rsplitn(3, |b| *b == b',').collect();
         if fields.len() != 3 || fields[2].is_empty() {
             bail!("Invalid TMUX context");

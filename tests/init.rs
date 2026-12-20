@@ -110,3 +110,42 @@ fn test_init_global_and_local_flags_conflict() {
         .failure()
         .stderr(predicate::str::contains("cannot be used with"));
 }
+
+#[cfg(unix)]
+fn init_global_outside_tmux(path_dir: &std::path::Path) -> String {
+    let config_home = assert_fs::TempDir::new().unwrap();
+    Command::cargo_bin("ofsht")
+        .unwrap()
+        .args(["init", "--global", "--force"])
+        .env("XDG_CONFIG_HOME", config_home.path())
+        .env("PATH", path_dir)
+        .env_remove("TMUX")
+        .assert()
+        .success();
+    std::fs::read_to_string(config_home.path().join("ofsht/config.toml")).unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn test_init_global_enables_tmux_when_installed_outside_a_session() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let bin = assert_fs::TempDir::new().unwrap();
+    let tmux = bin.path().join("tmux");
+    std::fs::write(&tmux, "#!/bin/sh\necho 'tmux 3.4'\n").unwrap();
+    std::fs::set_permissions(&tmux, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let config = init_global_outside_tmux(bin.path());
+    assert!(config.contains("behavior = \"auto\""), "{config}");
+    assert!(!config.contains("tmux not detected"), "{config}");
+}
+
+#[cfg(unix)]
+#[test]
+fn test_init_global_disables_tmux_only_when_not_installed() {
+    let bin = assert_fs::TempDir::new().unwrap();
+
+    let config = init_global_outside_tmux(bin.path());
+    assert!(config.contains("behavior = \"never\""), "{config}");
+    assert!(config.contains("tmux not detected"), "{config}");
+}

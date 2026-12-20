@@ -324,3 +324,29 @@ fn inaccessible_directory_does_not_suggest_pruning() {
         assert!(!stderr(&out).contains("prune"), "{}", stderr(&out));
     }
 }
+
+#[test]
+fn open_outside_tmux_does_not_suggest_a_flag_it_rejects() {
+    let f = Fixture::new();
+    let out = f.run(&["open"]);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("requires running inside a tmux session"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(!stderr(&out).contains("--no-tmux"), "{}", stderr(&out));
+}
+
+#[test]
+fn add_outside_tmux_still_offers_no_tmux() {
+    let f = Fixture::new();
+    let out = f.run(&["add", "other", "--tmux"]);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("requires running inside a tmux session"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(stderr(&out).contains("--no-tmux"), "{}", stderr(&out));
+}

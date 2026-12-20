@@ -1,6 +1,6 @@
 //! Add command - Create new worktrees with GitHub integration and tmux support
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
 use std::time::Duration;
 
@@ -180,6 +180,12 @@ pub fn cmd_new(
     // Early detection if tmux integration is requested
     if use_tmux {
         let launcher = integrations::tmux::RealTmuxLauncher;
+        if std::env::var_os("TMUX").is_none() {
+            bail!(
+                "{} or use --no-tmux to disable",
+                integrations::tmux::NOT_IN_TMUX
+            );
+        }
         launcher.detect()?;
     }
 
