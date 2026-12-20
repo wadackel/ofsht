@@ -430,8 +430,12 @@ another. Just before checking out, `switch` takes a lock in the repository's Git
 directory (printing `Waiting for another ofsht command to finish in this repository`
 while another run holds it) and checks again: if another run has meanwhile checked
 the branch out, it goes to that worktree instead, and if the selected member changed,
-it refuses. The picker and PR fetches run before the lock, and hooks after it. Plain
-`git switch` and `git worktree add` take no part in this lock.
+it refuses. The picker and PR fetches run before the lock, and `hooks.create` after
+it, so a run that waited can arrive at a worktree whose create hooks are still
+running. Git's own `post-checkout` hook runs under the lock: one that itself runs
+`ofsht rm` or `ofsht switch` in the same repository would wait forever. Plain
+`git switch` and `git worktree add` take no part in this lock. On a filesystem that
+cannot lock files, `switch` and `rm` warn and continue without it.
 
 ### Stdin Input
 

@@ -409,7 +409,8 @@ hook reports that the checkout did not complete. With `core.ignorecase=true`,
 
 Run four `ofsht switch feature --in slot-N` at once on clean detached members
 (`for i in 1 2 3 4; do ofsht switch feature --in slot-$i & done; wait`): exactly one
-member ends on feature, the others wait for the lock and print that member's path.
+member ends on feature and every run prints that member's path (a run that starts
+after the checkout finds it without waiting for the lock).
 Run three `ofsht rm` of the same worktree at once: one prints `Removed`, the
 others print `Worktree not found`, and none prints `Kept branch`.
 `cargo test --test concurrency` holds the lock itself to make the competing change

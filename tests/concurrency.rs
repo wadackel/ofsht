@@ -254,7 +254,7 @@ fn rm_waiting_for_the_lock_reports_a_worktree_removed_meanwhile() {
 }
 
 #[test]
-fn rm_holds_the_lock_until_the_branch_is_handled() {
+fn rm_removes_nothing_before_it_has_the_lock() {
     let f = Fixture::new();
     f.worktree("slot-5", &["-b", "slot-5"]);
 

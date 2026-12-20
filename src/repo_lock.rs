@@ -22,8 +22,10 @@ impl RepoLock {
     /// Take the lock of the repository whose common Git directory is `common_dir`, waiting
     /// while another process holds it
     ///
+    /// A filesystem that cannot lock the file gets a warning and an unlocked guard.
+    ///
     /// # Errors
-    /// Returns an error when the lock file cannot be opened or locked.
+    /// Returns an error when the lock file cannot be opened or waiting for it fails.
     pub fn acquire(common_dir: &Path) -> Result<Self> {
         let path = common_dir.join(LOCK_FILE_NAME);
         let file = File::options()
@@ -39,7 +41,12 @@ impl RepoLock {
                 eprintln!("Waiting for another ofsht command to finish in this repository");
                 file.lock().with_context(failed)?;
             }
-            Err(TryLockError::Error(error)) => return Err(error).with_context(failed),
+            // Some network and FUSE filesystems refuse flock; failing there would stop
+            // switch and rm outright, where they worked before the lock existed
+            Err(TryLockError::Error(error)) => eprintln!(
+                "Warning: {}: {error}; continuing without the lock",
+                failed()
+            ),
         }
         Ok(Self { _file: file })
     }
