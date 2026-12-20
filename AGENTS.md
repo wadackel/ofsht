@@ -357,11 +357,11 @@ zoxide registration happens **after** hooks execute to ensure the worktree is fu
 
 ### Shell Completion
 
-Uses `clap_complete` crate for runtime generation via the `completions` subcommand:
+Uses `clap_complete` dynamic completion driven by the `COMPLETE` environment variable:
 - Supported shells: Bash, Zsh, Fish
-- Shell type parsed from string argument using `Shell::from_str()`
-- Generates to stdout via `generate(shell, &mut Cli::command(), "ofsht", &mut io::stdout())`
-- Invalid shell names return user-friendly error with supported shell list
+- `main.rs` calls `CompleteEnv::with_factory(Cli::command)` before parsing, with the adapters in `shell_completion.rs` that hide flag candidates until the current word starts with `-`
+- Value candidates come from `ArgValueCompleter` functions in `cli.rs` (branches, refs, worktree names)
+- `ofsht completion <shell>` (`commands/completion.rs`) only prints the setup line, such as `source <(COMPLETE=bash ofsht)`; invalid shell names return an error listing the supported shells
 
 ### Start Point for Worktree Creation
 
