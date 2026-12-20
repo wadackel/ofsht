@@ -1,3 +1,5 @@
+use std::fs;
+use std::path::PathBuf;
 use std::process::Command;
 
 #[test]
@@ -84,44 +86,110 @@ fn test_completions_invalid_shell() {
 // These tests exercise the FilteredBash/Zsh/Fish adapters end-to-end by invoking
 // the binary directly via CARGO_BIN_EXE_ofsht (no cargo run recompilation).
 
-fn run_completion(shell: &str, index: Option<usize>, words: &[&str]) -> String {
-    let bin = env!("CARGO_BIN_EXE_ofsht");
-    let mut cmd = Command::new(bin);
-    cmd.env("COMPLETE", shell);
-    if let Some(i) = index {
-        cmd.env("_CLAP_COMPLETE_INDEX", i.to_string());
+/// What `cd <TAB>` offers in a `CompletionRepo`: the main worktree and its two linked ones.
+const CD_CANDIDATES: [&str; 3] = ["@", "fix/x-v-y", "topic-h"];
+
+/// A throwaway repository whose linked worktrees are the only ones completion can see.
+/// Two branch names contain `-v` and `-h` so a host checkout with such branches cannot be
+/// mistaken for a flag leak, and exact candidate lists catch any host worktree that leaks in.
+struct CompletionRepo {
+    _temp: tempfile::TempDir,
+    repo: PathBuf,
+    home: PathBuf,
+}
+
+impl CompletionRepo {
+    const BRANCHES: [&'static str; 2] = ["fix/x-v-y", "topic-h"];
+
+    fn new() -> Self {
+        let temp = tempfile::TempDir::new().expect("failed to create temp dir");
+        let root = temp.path().canonicalize().expect("failed to canonicalize");
+        let repo = root.join("repo");
+        let home = root.join("home");
+        fs::create_dir_all(&repo).unwrap();
+        fs::create_dir_all(&home).unwrap();
+        let me = Self {
+            _temp: temp,
+            repo,
+            home,
+        };
+        me.git(&["init", "-b", "main"]);
+        me.git(&["config", "user.name", "Test User"]);
+        me.git(&["config", "user.email", "test@example.com"]);
+        me.git(&["commit", "--allow-empty", "-m", "Initial commit"]);
+        for branch in Self::BRANCHES {
+            let path = root.join("repo-worktrees").join(branch);
+            me.git(&[
+                "worktree",
+                "add",
+                "-b",
+                branch,
+                path.to_str().expect("utf-8 path"),
+            ]);
+        }
+        me
     }
-    cmd.env("_CLAP_IFS", "\n");
-    cmd.arg("--");
-    for word in words {
-        cmd.arg(word);
+
+    fn git(&self, args: &[&str]) {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(&self.repo)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .expect("failed to run git");
+        assert!(
+            output.status.success(),
+            "git {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
-    let output = cmd
-        .output()
-        .unwrap_or_else(|e| panic!("failed to invoke {bin}: {e}"));
-    assert!(
-        output.status.success(),
-        "binary exited non-zero: stderr={}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).into_owned()
+
+    fn complete(&self, shell: &str, index: Option<usize>, words: &[&str]) -> String {
+        let bin = env!("CARGO_BIN_EXE_ofsht");
+        let mut cmd = Command::new(bin);
+        cmd.current_dir(&self.repo)
+            .env("HOME", &self.home)
+            .env("XDG_CONFIG_HOME", self.home.join(".config"))
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("COMPLETE", shell)
+            .env("_CLAP_IFS", "\n");
+        if let Some(i) = index {
+            cmd.env("_CLAP_COMPLETE_INDEX", i.to_string());
+        }
+        cmd.arg("--");
+        cmd.args(words);
+        let output = cmd
+            .output()
+            .unwrap_or_else(|e| panic!("failed to invoke {bin}: {e}"));
+        assert!(
+            output.status.success(),
+            "binary exited non-zero: stderr={}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+}
+
+fn lines(stdout: &str) -> Vec<&str> {
+    stdout.lines().collect()
 }
 
 #[test]
 fn test_cd_empty_word_excludes_flags() {
-    let stdout = run_completion("bash", Some(2), &["ofsht", "cd", ""]);
-    assert!(stdout.contains('@'), "expected @ in stdout: {stdout:?}");
-    for banned in ["--color", "--help", "--verbose", "-v", "-h"] {
-        assert!(
-            !stdout.contains(banned),
-            "{banned} must not appear in stdout: {stdout:?}"
-        );
-    }
+    let repo = CompletionRepo::new();
+    let stdout = repo.complete("bash", Some(2), &["ofsht", "cd", ""]);
+    let mut got = lines(&stdout);
+    got.sort_unstable();
+    assert_eq!(got, CD_CANDIDATES, "stdout: {stdout:?}");
 }
 
 #[test]
 fn test_cd_dash_includes_flags() {
-    let stdout = run_completion("bash", Some(2), &["ofsht", "cd", "-"]);
+    let repo = CompletionRepo::new();
+    let stdout = repo.complete("bash", Some(2), &["ofsht", "cd", "-"]);
     assert!(
         stdout.contains("--color"),
         "--color must appear when dash typed: {stdout:?}"
@@ -130,70 +198,56 @@ fn test_cd_dash_includes_flags() {
 
 #[test]
 fn test_toplevel_empty_word_excludes_flags() {
-    let stdout = run_completion("bash", Some(1), &["ofsht", ""]);
+    let repo = CompletionRepo::new();
+    let stdout = repo.complete("bash", Some(1), &["ofsht", ""]);
+    let got = lines(&stdout);
     for expected in ["add", "cd", "rm", "switch"] {
         assert!(
-            stdout.contains(expected),
+            got.contains(&expected),
             "{expected} must appear in top-level completion: {stdout:?}"
         );
     }
-    for banned in ["--color", "--help", "--version"] {
+    for line in &got {
         assert!(
-            !stdout.contains(banned),
-            "{banned} must not appear in top-level completion with empty current word: {stdout:?}"
+            !line.starts_with('-'),
+            "flag {line:?} must not appear in top-level completion with empty current word: {stdout:?}"
         );
     }
 }
 
 #[test]
 fn switch_selector_completion_excludes_main() {
-    let flags = run_completion("bash", Some(2), &["ofsht", "switch", "--"]);
-    assert!(flags.contains("--in"), "{flags}");
-    let main = run_completion("bash", Some(3), &["ofsht", "switch", "--in", "@"]);
-    assert!(!main.contains('@'), "{main}");
+    let repo = CompletionRepo::new();
+    let flags = repo.complete("bash", Some(2), &["ofsht", "switch", "--"]);
+    assert!(lines(&flags).contains(&"--in"), "{flags}");
+    let main = repo.complete("bash", Some(3), &["ofsht", "switch", "--in", "@"]);
+    assert!(!lines(&main).contains(&"@"), "{main}");
 }
 
 #[test]
 fn test_option_value_completion_intact() {
-    let stdout = run_completion("bash", Some(2), &["ofsht", "--color", ""]);
-    for expected in ["auto", "always", "never"] {
-        assert!(
-            stdout.contains(expected),
-            "{expected} must appear in --color value completion: {stdout:?}"
-        );
-    }
-    for token in stdout.split_whitespace() {
-        assert!(
-            !token.starts_with("--"),
-            "unexpected flag-like token {token:?} in option-value completion: {stdout:?}"
-        );
-    }
+    let repo = CompletionRepo::new();
+    let stdout = repo.complete("bash", Some(2), &["ofsht", "--color", ""]);
+    let mut got = lines(&stdout);
+    got.sort_unstable();
+    assert_eq!(got, ["always", "auto", "never"], "stdout: {stdout:?}");
 }
 
 #[test]
 fn test_zsh_empty_word_excludes_flags() {
-    let stdout = run_completion("zsh", Some(2), &["ofsht", "cd", ""]);
-    assert!(stdout.contains('@'), "expected @ in zsh stdout: {stdout:?}");
-    for banned in ["--color", "--help", "--verbose"] {
-        assert!(
-            !stdout.contains(banned),
-            "{banned} must not appear in zsh output: {stdout:?}"
-        );
-    }
+    let repo = CompletionRepo::new();
+    let stdout = repo.complete("zsh", Some(2), &["ofsht", "cd", ""]);
+    let mut got = lines(&stdout);
+    got.sort_unstable();
+    assert_eq!(got, CD_CANDIDATES, "stdout: {stdout:?}");
 }
 
 #[test]
 fn test_fish_empty_word_excludes_flags() {
     // Fish uses args.len() - 1 as index; _CLAP_COMPLETE_INDEX is ignored.
-    let stdout = run_completion("fish", None, &["ofsht", "cd", ""]);
-    assert!(
-        stdout.contains('@'),
-        "expected @ in fish stdout: {stdout:?}"
-    );
-    for line in stdout.lines() {
-        assert!(
-            !line.starts_with("--"),
-            "fish output line must not start with --: {line:?}"
-        );
-    }
+    let repo = CompletionRepo::new();
+    let stdout = repo.complete("fish", None, &["ofsht", "cd", ""]);
+    let mut got = lines(&stdout);
+    got.sort_unstable();
+    assert_eq!(got, CD_CANDIDATES, "stdout: {stdout:?}");
 }
