@@ -9,6 +9,7 @@ use crate::commands::context::CommandContext;
 use crate::domain::worktree::{NameResolution, WorktreeList};
 use crate::integrations;
 use crate::integrations::fzf::FzfPicker;
+use crate::integrations::git::worktree_state::StatusMode;
 use crate::path_utils::{canonicalize_allow_missing, normalize_absolute_path};
 
 /// Navigate to a worktree by branch name
@@ -63,7 +64,7 @@ pub fn cmd_goto(name: Option<&str>, color_mode: crate::color::ColorMode) -> Resu
     let name = name.as_str();
 
     let mut list = WorktreeList::parse(&stdout, None);
-    integrations::git::worktree_state::inspect(&mut list, &ctx.repo_root, false);
+    integrations::git::worktree_state::inspect(&mut list, &ctx.repo_root, StatusMode::Skip);
 
     // "@" and the main worktree's branch: name resolution skips main because `rm` must not
     // reach it, but `cd` has to.

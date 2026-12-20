@@ -446,7 +446,7 @@ fn malformed_successful_status_is_not_clean() {
 }
 
 #[test]
-fn dirty_submodules_override_ignore_configuration() {
+fn status_follows_submodule_ignore_configuration() {
     let f = Fixture::new();
     let child = Fixture::new();
     let slot = f.add("slot", "feature");
@@ -462,10 +462,48 @@ fn dirty_submodules_override_ignore_configuration() {
         ],
     );
     f.git(&slot, &["commit", "-qm", "module"]);
-    f.git(&slot, &["config", "submodule.module.ignore", "all"]);
-    assert_eq!(row(&f.json(true), &slot)["state"]["dirty"], false);
     std::fs::write(slot.join("module/untracked"), "work").unwrap();
     assert_eq!(row(&f.json(true), &slot)["state"]["dirty"], true);
+    f.git(&slot, &["config", "submodule.module.ignore", "all"]);
+    assert!(f.git(&slot, &["status", "--porcelain"]).is_empty());
+    assert_eq!(row(&f.json(true), &slot)["state"]["dirty"], false);
+}
+
+#[test]
+fn status_runs_plain_git_status_without_overrides() {
+    let f = Fixture::new();
+    f.add("slot", "feature");
+    let search_path = git_shim(
+        &f,
+        r#"case "$*" in *--no-optional-locks*|*--ignore-submodules*) echo "unexpected: $*" >&2; exit 9;; esac"#,
+    );
+    let out = f
+        .cli(&f.repo, &["ls", "--json", "--status"])
+        .env("PATH", search_path)
+        .output()
+        .unwrap();
+    let value = json_output(&out);
+    for row in value.as_array().unwrap() {
+        assert!(row["state"]["error"].is_null(), "{row}");
+        assert_eq!(row["state"]["dirty"], false);
+    }
+}
+
+#[test]
+fn many_worktrees_keep_their_own_status() {
+    let f = Fixture::new();
+    let slots: Vec<_> = (0..12)
+        .map(|i| f.add(&format!("slot-{i}"), &format!("feature-{i}")))
+        .collect();
+    for slot in slots.iter().step_by(3) {
+        std::fs::write(slot.join("untracked"), "work").unwrap();
+    }
+    let listing = f.json(true);
+    for (i, slot) in slots.iter().enumerate() {
+        let state = &row(&listing, slot)["state"];
+        assert_eq!(state["dirty"], i % 3 == 0, "slot {i}");
+        assert!(state["error"].is_null());
+    }
 }
 
 #[test]

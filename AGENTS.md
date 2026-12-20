@@ -125,7 +125,7 @@ src/
 │   ├── fzf/          # Interactive selection
 │   ├── gh/           # GitHub CLI integration
 │   ├── git/          # Git operations abstraction
-│   │   └── worktree_state.rs # Read-only operation/status inspection
+│   │   └── worktree_state.rs # Operation and status inspection (`StatusMode`)
 │   ├── tmux/         # Tmux window/pane creation
 │   └── zoxide/       # Directory tracking
 ├── service/          # Business logic layer

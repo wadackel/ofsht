@@ -165,7 +165,7 @@ src/
     ├── fzf.rs           # fzf integration for interactive selection
     ├── git.rs           # Git client abstraction
     ├── git/
-    │   └── worktree_state.rs # Read-only operation/status inspection
+    │   └── worktree_state.rs # Operation and status inspection (`StatusMode`)
     ├── tmux.rs          # tmux integration for window/pane creation
     ├── zoxide.rs        # zoxide integration with graceful degradation
     └── gh/              # GitHub CLI integration

@@ -9,6 +9,7 @@ use crate::color;
 use crate::commands::context::CommandContext;
 use crate::commands::list_display::format_worktree_table;
 use crate::domain::worktree::{WorktreeEntry, WorktreeList};
+use crate::integrations::git::worktree_state::StatusMode;
 use crate::integrations::git::{worktree_state, GitClient, RealGitClient};
 use crate::path_utils::normalize_absolute_path;
 
@@ -49,7 +50,12 @@ pub fn cmd_list(
         }
         return Ok(());
     }
-    worktree_state::inspect(&mut list, &ctx.repo_root, status);
+    let mode = if status {
+        StatusMode::Reported
+    } else {
+        StatusMode::Skip
+    };
+    worktree_state::inspect(&mut list, &ctx.repo_root, mode);
     let names = list.display_names(root.as_deref());
     if json {
         let rows: Vec<_> = list

@@ -392,6 +392,12 @@ with null dirty/divergence fields. Check that plain piped `ls` retains its previ
 output and that `ls --json` without `--status` leaves expensive status fields null.
 The main row must show name `@` and its actual branch in both table and picker.
 
+Create several worktrees with `ofsht add` in a repository with thousands of files and
+time `ofsht ls --status` twice: the second run must be faster, and the run must not
+need `--no-optional-locks`. Set `submodule.<name>.ignore=all`, change a file inside the
+submodule, and check that `ofsht ls --status` agrees with `git status` (clean) while
+`ofsht switch` still refuses to reuse that worktree.
+
 Run `cargo test --test worktree_state` for real-Git and malformed-status regressions.
 Linux also verifies JSON rejects non-UTF-8 paths rather than replacing their bytes.
 

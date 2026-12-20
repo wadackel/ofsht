@@ -1,21 +1,59 @@
 use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use super::{build_command, git_path, run_capturing_bytes, RealGitClient};
 use crate::domain::worktree::{WorktreeEntry, WorktreeList};
 use crate::domain::worktree_state::Operation;
 
-pub fn inspect(list: &mut WorktreeList, repo: &Path, full_status: bool) {
+/// How much of `git status` an inspection collects
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum StatusMode {
+    /// Registry and operation state only
+    Skip,
+    /// Status as `git status` reports it, so `submodule.<name>.ignore` applies
+    Reported,
+    /// Status that also counts submodule changes the user configured Git to ignore, for
+    /// deciding whether a worktree can be reused
+    Strict,
+}
+
+/// Upper bound on concurrent `git status` runs: more only contend for the disk
+const MAX_WORKERS: usize = 8;
+
+pub fn inspect(list: &mut WorktreeList, repo: &Path, status: StatusMode) {
     let common = common_directory(repo);
-    for (index, entry) in list.entries_mut().iter_mut().enumerate() {
+    let inspect_one = |index: usize, entry: &mut WorktreeEntry| {
         let result = common
             .as_ref()
             .map_err(|error| anyhow::anyhow!("{error:#}"))
-            .and_then(|common| inspect_entry(entry, common, full_status, index == 0));
+            .and_then(|common| inspect_entry(entry, common, status, index == 0));
         if let Err(error) = result {
             entry.state.error = Some(format!("{error:#}"));
         }
+    };
+    let entries = list.entries_mut();
+    let workers = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZero::get)
+        .clamp(1, MAX_WORKERS)
+        .min(entries.len());
+    if workers <= 1 {
+        for (index, entry) in entries.iter_mut().enumerate() {
+            inspect_one(index, entry);
+        }
+        return;
     }
+    // Workers pull the next entry, so one slow worktree does not hold up the rest
+    let queue = Mutex::new(entries.iter_mut().enumerate());
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| loop {
+                let next = queue.lock().map_or(None, |mut queue| queue.next());
+                let Some((index, entry)) = next else { break };
+                inspect_one(index, entry);
+            });
+        }
+    });
 }
 
 fn common_directory(path: &Path) -> Result<PathBuf> {
@@ -28,7 +66,7 @@ fn common_directory(path: &Path) -> Result<PathBuf> {
 fn inspect_entry(
     entry: &mut WorktreeEntry,
     common: &Path,
-    full_status: bool,
+    status_mode: StatusMode,
     main: bool,
 ) -> Result<()> {
     let path = Path::new(&entry.path);
@@ -107,17 +145,23 @@ fn inspect_entry(
         },
         _ => None,
     };
-    if full_status {
+    if status_mode != StatusMode::Skip {
         let mut cmd = build_command(Some(path));
+        if status_mode == StatusMode::Strict {
+            // switch runs this on every worktree, including ones the user is working in
+            cmd.arg("--no-optional-locks");
+        }
+        // Reported saves the refreshed index so the next listing is fast
         cmd.args([
-            "--no-optional-locks",
             "status",
             "--porcelain=v2",
             "--branch",
             "-z",
             "--untracked-files=normal",
-            "--ignore-submodules=none",
         ]);
+        if status_mode == StatusMode::Strict {
+            cmd.arg("--ignore-submodules=none");
+        }
         let status = parse_status(&run_capturing_bytes(cmd, "status")?)?;
         entry.state.dirty = Some(status.dirty);
         entry.state.upstream = status.upstream;
