@@ -21,8 +21,9 @@ impl Config {
     /// * `repo_root` - Path to the main repository root (from `get_main_repo_root()`)
     ///
     /// # Errors
-    /// Returns an error if a configuration file exists but cannot be read or
-    /// parsed.
+    /// Returns an error if a configuration file exists but cannot be read,
+    /// parsed, or validated (unknown placeholder or empty `worktree.dir`, a
+    /// rejected fzf option).
     pub fn load_from_repo_root(repo_root: &Path) -> Result<Self> {
         let project = load_project_config(repo_root)?;
         let user = load_user_config()?;
@@ -80,29 +81,33 @@ fn read_config_file<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Optio
 
 /// Load the project-local `.ofsht.toml` (if present) as a `ProjectConfig`.
 ///
-/// Returns `Ok(None)` when the file is absent. Propagates read or parse
-/// errors (including `deny_unknown_fields` violations such as a local file
-/// containing `[integration.*]`).
+/// Returns `Ok(None)` when the file is absent. Propagates read, parse, and
+/// validation errors (including `deny_unknown_fields` violations such as a
+/// local file containing `[integration.*]`).
 fn load_project_config(repo_root: &Path) -> Result<Option<ProjectConfig>> {
     let path = Config::local_config_path_from(repo_root);
-    read_config_file(&path)
+    let project = read_config_file::<ProjectConfig>(&path)?;
+    if let Some(project) = &project {
+        project
+            .validate()
+            .with_context(|| format!("Invalid config file: {}", path.display()))?;
+    }
+    Ok(project)
 }
 
 /// Load the user-level `~/.config/ofsht/config.toml` (if present) as a
 /// `UserConfig`.
 ///
 /// Returns `Ok(None)` when the path cannot be resolved (no `HOME` and no
-/// absolute `XDG_CONFIG_HOME`) or the file is absent. Propagates read or
-/// parse errors.
+/// absolute `XDG_CONFIG_HOME`) or the file is absent. Propagates read, parse,
+/// and validation errors.
 fn load_user_config() -> Result<Option<UserConfig>> {
     let Some(path) = Config::global_config_path() else {
         return Ok(None);
     };
     let user = read_config_file::<UserConfig>(&path)?;
     if let Some(user) = &user {
-        user.integrations
-            .fzf
-            .validate()
+        user.validate()
             .with_context(|| format!("Invalid config file: {}", path.display()))?;
     }
     Ok(user)
