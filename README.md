@@ -71,6 +71,10 @@ A command-line tool for managing Git worktrees with automation features.
 
 ## Installation
 
+### Requirements
+
+- Git 2.36 or later (`git --version`). The worktree commands read `git worktree list --porcelain -z`, which older Git rejects; Ubuntu 22.04 ships 2.34, so upgrade Git there first.
+
 ### From crates.io
 
 ```bash

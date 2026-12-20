@@ -110,9 +110,7 @@ pub struct RealGitClient;
 
 impl RealGitClient {
     pub fn worktree_listing_z(dir: &Path) -> Result<String> {
-        let mut cmd = build_command(Some(dir));
-        cmd.args(["worktree", "list", "--porcelain", "-z"]);
-        String::from_utf8(run_capturing_bytes(cmd, "worktree list")?)
+        String::from_utf8(run_worktree_list(Some(dir))?)
             .context("JSON worktree listing requires UTF-8 paths and metadata")
     }
 
@@ -150,9 +148,7 @@ impl RealGitClient {
 
     /// Registered worktree paths without text decoding or porcelain quoting.
     pub fn worktree_paths(dir: &Path) -> Result<Vec<PathBuf>> {
-        let mut cmd = build_command(Some(dir));
-        cmd.args(["worktree", "list", "--porcelain", "-z"]);
-        run_capturing_bytes(cmd, "worktree list")?
+        run_worktree_list(Some(dir))?
             .split(|byte| *byte == 0)
             .filter_map(|field| field.strip_prefix(b"worktree "))
             .map(path_from_git)
@@ -244,6 +240,51 @@ fn run_capturing_bytes(mut cmd: Command, op: &str) -> Result<Vec<u8>> {
     Ok(output.stdout)
 }
 
+/// Oldest Git whose `worktree list` accepts `-z`
+const MINIMUM_GIT: &str = "2.36";
+
+/// `git worktree list --porcelain -z`, which keeps a path containing a newline in one field
+fn run_worktree_list(dir: Option<&Path>) -> Result<Vec<u8>> {
+    let mut cmd = build_command(dir);
+    cmd.args(["worktree", "list", "--porcelain", "-z"]);
+    let output = cmd
+        .output()
+        .context("Failed to execute git worktree list")?;
+    if output.status.success() {
+        return Ok(output.stdout);
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    anyhow::bail!(
+        "{}",
+        worktree_list_failure(output.status.code(), &stderr, || git_version(dir))
+    )
+}
+
+/// Git exits 129 for an option it does not know, whatever the locale of its message
+fn worktree_list_failure(
+    code: Option<i32>,
+    stderr: &str,
+    version: impl FnOnce() -> String,
+) -> String {
+    if code == Some(129) {
+        return format!(
+            "ofsht requires Git {MINIMUM_GIT} or later: `git worktree list -z` is not supported by {}",
+            version()
+        );
+    }
+    format!("git worktree list failed: {stderr}")
+}
+
+fn git_version(dir: Option<&Path>) -> String {
+    let mut cmd = build_command(dir);
+    cmd.arg("--version");
+    cmd.output()
+        .ok()
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+        .filter(|version| !version.is_empty())
+        .unwrap_or_else(|| "this Git".to_string())
+}
+
 /// Whether the user left `branch.autoSetupMerge` unset (`git config --get` exits 1)
 ///
 /// Only then does `create_worktree` pass `--no-track` for a remote start point with another
@@ -325,10 +366,7 @@ impl GitClient for RealGitClient {
     }
 
     fn list_worktrees(&self, dir: Option<&Path>) -> Result<String> {
-        let mut cmd = build_command(dir);
-        // `-z` keeps a path containing a newline in one field
-        cmd.args(["worktree", "list", "--porcelain", "-z"]);
-        run_capturing(cmd, "worktree list")
+        Ok(String::from_utf8_lossy(&run_worktree_list(dir)?).to_string())
     }
 
     fn remove_worktree(&self, path: &Path, force: bool, dir: Option<&Path>) -> Result<()> {
@@ -682,5 +720,27 @@ pub mod tests {
     #[test]
     fn git_paths_reject_nul() {
         assert!(path_from_git(b"/repo\0extra").is_err());
+    }
+
+    #[test]
+    fn worktree_list_usage_error_names_the_minimum_git() {
+        let message = worktree_list_failure(Some(129), "error: unknown switch `z'", || {
+            "git version 2.34.1".to_string()
+        });
+        assert_eq!(
+            message,
+            "ofsht requires Git 2.36 or later: `git worktree list -z` is not supported by git version 2.34.1"
+        );
+    }
+
+    #[test]
+    fn worktree_list_other_failures_keep_git_stderr() {
+        let message = worktree_list_failure(Some(128), "fatal: not a git repository", || {
+            unreachable!("the version is only read for a usage error")
+        });
+        assert_eq!(
+            message,
+            "git worktree list failed: fatal: not a git repository"
+        );
     }
 }
