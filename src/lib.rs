@@ -9,6 +9,7 @@ pub mod config;
 pub mod hooks;
 mod output;
 pub mod path_utils;
+pub mod repo_lock;
 pub mod service;
 pub mod stdin;
 pub mod text_width;

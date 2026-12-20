@@ -121,6 +121,7 @@ src/
 │   └── worktree_state.rs # Observed operation and availability state
 ├── hooks.rs          # Hook execution engine (run/copy/link)
 ├── stdin.rs          # Stdin input helpers (TTY-aware) for piped argument resolution
+├── repo_lock.rs      # Repository lock (<common git dir>/ofsht.lock) serializing switch and rm
 ├── integrations/     # External tool integrations
 │   ├── fzf/          # Interactive selection
 │   ├── gh/           # GitHub CLI integration
@@ -238,9 +239,9 @@ All commands in `src/commands/` modules follow a consistent pattern:
 - **init.rs** (`cmd_init`): Generate global/local config templates
 - **list.rs** (`cmd_list`): Format and display worktree list (interactive vs pipe mode)
 - **open.rs** (`cmd_open`): Open all worktrees in tmux windows or panes, skipping current worktree
-- **rm.rs** (`cmd_rm_many`): Multi-target removal with fzf support → duplicate detection → current worktree last → branch deletion (`git branch -d` by default, `--keep-branch` / `--force-branch`)
+- **rm.rs** (`cmd_rm_many`): Multi-target removal with fzf support → repository lock (not for `--dry-run`) → duplicate detection → current worktree last → branch deletion (`git branch -d` by default, `--keep-branch` / `--force-branch`)
 - **shell_init.rs** (`cmd_shell_init`): Generate shell wrapper functions for cd/add/switch/rm integration
-- **switch.rs** (`cmd_switch`): Existing checkout navigation or explicit/fzf clean-member selection → validated checkout → preservation-aware hooks → zoxide → navigation path
+- **switch.rs** (`cmd_switch`): Existing checkout navigation or explicit/fzf clean-member selection → repository lock, existing-checkout recheck and revalidation → checkout → preservation-aware hooks → zoxide → navigation path
 - **sync.rs** (`cmd_sync`): Re-apply `hooks.create` to all existing non-main worktrees with `--run`/`--copy`/`--link` filtering
 
 **Key Shared Functions** (in `commands/common.rs`):

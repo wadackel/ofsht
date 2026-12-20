@@ -148,6 +148,7 @@ src/
 ├── hooks.rs             # Hook execution engine (run/copy/link)
 ├── service.rs           # Service layer orchestrating git, hooks, and integrations
 ├── stdin.rs             # Stdin input helpers (TTY-aware) for piped argument resolution
+├── repo_lock.rs         # Repository lock (<common git dir>/ofsht.lock) serializing switch and rm
 ├── commands/
 │   ├── common.rs        # Shared utilities for command handlers
 │   ├── open.rs          # Open all worktrees in tmux

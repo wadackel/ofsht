@@ -338,6 +338,9 @@ ofsht rm --dry-run feature-awesome
 > A branch name with slashes nests the worktree in directories, such as `feature/login` in `../my-project-worktrees/feature/`. After removing such a worktree, `ofsht rm` also removes the parent directories that are left empty, walking up until it meets one that is not empty. It never removes files, the directory that `worktree.dir` places worktrees under, or the parents of a worktree outside it. `--dry-run` leaves them all.
 
 > [!NOTE]
+> Concurrent `ofsht rm` and `ofsht switch` runs in one repository take turns: `rm` holds a lock in the repository's Git directory from reading the worktree list until it has handled the last branch, and prints `Waiting for another ofsht command to finish in this repository` while another run holds it. A worktree that a concurrent run already removed is reported as `Worktree not found`. `--dry-run` does not wait. A delete hook that itself runs `ofsht rm` or `ofsht switch` in the same repository would wait for the lock forever.
+
+> [!NOTE]
 > `ofsht rm` can remove worktrees even if their directories have been manually deleted. Git marks such worktrees as "prunable" (still registered in Git but directory missing), and `ofsht` handles them gracefully by cleaning up the Git registration.
 
 #### Worktree Names
@@ -421,6 +424,14 @@ inspect it. Successful switching prints the path
 for shell navigation. Hook failures retain the switched worktree, return an error,
 and can be retried with `ofsht sync <worktree>`. Fetches or safe fast-forwards completed
 before a later failure are retained and reported; no automatic rollback is attempted.
+
+Concurrent `switch` and `rm` runs in one repository end as if they ran one after
+another. Just before checking out, `switch` takes a lock in the repository's Git
+directory (printing `Waiting for another ofsht command to finish in this repository`
+while another run holds it) and checks again: if another run has meanwhile checked
+the branch out, it goes to that worktree instead, and if the selected member changed,
+it refuses. The picker and PR fetches run before the lock, and hooks after it. Plain
+`git switch` and `git worktree add` take no part in this lock.
 
 ### Stdin Input
 
