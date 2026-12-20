@@ -4,7 +4,7 @@ use std::sync::Mutex;
 
 use super::{build_command, git_path, path_from_git, run_capturing_bytes, RealGitClient};
 use crate::domain::worktree::{WorktreeEntry, WorktreeList};
-use crate::domain::worktree_state::{Operation, WorktreeState};
+use crate::domain::worktree_state::{DirtyPaths, Operation, WorktreeState};
 
 /// How much of `git status` an inspection collects
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -229,7 +229,8 @@ fn inspect_entry(
             cmd.arg("--ignore-submodules=none");
         }
         let status = parse_status(&run_capturing_bytes(cmd, "status")?)?;
-        entry.state.dirty = Some(status.dirty);
+        entry.state.dirty = Some(status.dirty.total > 0);
+        entry.state.dirty_paths = status.dirty;
         entry.state.upstream = status.upstream;
         entry.state.ahead = status.ahead;
         entry.state.behind = status.behind;
@@ -278,10 +279,46 @@ fn is_object_id(value: &str) -> bool {
 
 #[derive(Default)]
 struct Status {
-    dirty: bool,
+    dirty: DirtyPaths,
     upstream: Option<String>,
     ahead: Option<u64>,
     behind: Option<u64>,
+}
+
+/// A record as `git status --short` writes it: the two status letters, then the path
+fn short_entry(record: &[u8]) -> String {
+    let (letters, path) = match record[0] {
+        b'?' => ("??".to_string(), &record[2..]),
+        kind => {
+            let fields_needed = if kind == b'1' {
+                9
+            } else if kind == b'2' {
+                10
+            } else {
+                11
+            };
+            let letters: String = record[2..4]
+                .iter()
+                .map(|b| if *b == b'.' { ' ' } else { char::from(*b) })
+                .collect();
+            let path = record
+                .splitn(fields_needed, |b| *b == b' ')
+                .last()
+                .unwrap_or_default();
+            (letters, path)
+        }
+    };
+    let path: String = String::from_utf8_lossy(path)
+        .chars()
+        .flat_map(|c| {
+            if c.is_control() {
+                c.escape_default().collect::<Vec<_>>()
+            } else {
+                vec![c]
+            }
+        })
+        .collect();
+    format!("{letters} {path}")
 }
 
 fn parse_status(bytes: &[u8]) -> Result<Status> {
@@ -369,7 +406,7 @@ fn parse_status(bytes: &[u8]) -> Result<Status> {
                 }
             }
             if field[0] != b'!' {
-                result.dirty = true;
+                result.dirty.push_with(|| short_entry(field));
             }
         }
     }
@@ -377,4 +414,64 @@ fn parse_status(bytes: &[u8]) -> Result<Status> {
         bail!("Incomplete Git status branch headers");
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HEADERS: &[u8] =
+        b"# branch.oid 0000000000000000000000000000000000000000\0# branch.head main\0";
+
+    fn status(records: &[&[u8]]) -> Status {
+        let mut bytes = HEADERS.to_vec();
+        for record in records {
+            bytes.extend_from_slice(record);
+            bytes.push(0);
+        }
+        parse_status(&bytes).unwrap()
+    }
+
+    #[test]
+    fn dirty_entries_read_like_short_status() {
+        let result = status(&[
+            b"1 .M N... 100644 100644 100644 aaaa bbbb dir/with space.rs",
+            b"1 A. N... 000000 100644 100644 aaaa bbbb added",
+            b"2 R. N... 100644 100644 100644 aaaa bbbb R100 renamed\0old",
+            b"u UU N... 100644 100644 100644 100644 aaaa bbbb cccc conflict",
+            b"? new\x01file",
+            b"! ignored",
+        ]);
+        assert_eq!(result.dirty.total, 5);
+        assert_eq!(
+            result.dirty.first,
+            [
+                " M dir/with space.rs",
+                "A  added",
+                "R  renamed",
+                "UU conflict",
+                "?? new\\u{1}file",
+            ]
+        );
+    }
+
+    #[test]
+    fn only_the_first_entries_are_kept_but_all_are_counted() {
+        let records: Vec<Vec<u8>> = (0..8).map(|i| format!("? file{i}").into_bytes()).collect();
+        let refs: Vec<&[u8]> = records.iter().map(Vec::as_slice).collect();
+        let result = status(&refs);
+        assert_eq!(result.dirty.total, 8);
+        assert_eq!(result.dirty.first.len(), DirtyPaths::SHOWN);
+        assert_eq!(
+            result.dirty.summary().lines().last(),
+            Some("  ... and 3 more")
+        );
+    }
+
+    #[test]
+    fn ignored_files_alone_leave_the_worktree_clean() {
+        let result = status(&[b"! ignored"]);
+        assert_eq!(result.dirty.total, 0);
+        assert_eq!(result.dirty.summary(), "");
+    }
 }
