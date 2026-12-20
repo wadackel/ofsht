@@ -60,7 +60,7 @@ impl CommandContext {
                     "{}",
                     crate::color::warn(
                         color_mode,
-                        format!("Failed to load config: {e}; using defaults"),
+                        format!("Failed to load config: {e:#}; using defaults"),
                     )
                 );
                 Config::default()

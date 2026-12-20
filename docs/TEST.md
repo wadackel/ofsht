@@ -993,6 +993,26 @@ ofsht rm      # launches fzf as before
 ofsht add     # exits with "branch name required"
 ```
 
+## fzf Options Cannot Skip The Picker
+
+Run inside a tmux session on a private server (`tmux -L ofsht-test`) with a repository
+that has a linked worktree named `slot-1`.
+
+```bash
+FZF_DEFAULT_OPTS='--select-1 --query=^slot-1' ofsht cd
+FZF_DEFAULT_OPTS=--multi ofsht cd
+
+# Expected:
+# - The picker is shown for both; --select-1 does not select the single match
+# - With --multi, Tab does not mark several items
+
+# In ~/.config/ofsht/config.toml: [integration.fzf] options = ["--filter=slot-"]
+ofsht rm
+
+# Expected:
+# - Config error naming `--filter=slot-` in [integration.fzf] options; nothing removed
+```
+
 ## AgentSkill Package Verification
 
 The `ofsht` AgentSkill lives at `skills/ofsht/SKILL.md` and is distributed through the GitHub CLI `gh skill` preview feature.
@@ -1040,6 +1060,7 @@ This document verified the following features:
 - ✅ Stdin input (auto-detected when piped; CLI arg priority; per-command line semantics)
 - ✅ Path template customization
 - ✅ Local/global configuration
+- ✅ fzf options that skip the picker (`--select-1`, `--multi`, `--filter`)
 - ✅ AgentSkill package validation and local install smoke test
 
 All features can be verified to work as expected.

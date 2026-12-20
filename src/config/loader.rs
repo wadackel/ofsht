@@ -98,7 +98,14 @@ fn load_user_config() -> Result<Option<UserConfig>> {
     let Some(path) = Config::global_config_path() else {
         return Ok(None);
     };
-    read_config_file(&path)
+    let user = read_config_file::<UserConfig>(&path)?;
+    if let Some(user) = &user {
+        user.integrations
+            .fzf
+            .validate()
+            .with_context(|| format!("Invalid config file: {}", path.display()))?;
+    }
+    Ok(user)
 }
 
 /// Apply supplied local fields over global settings and built-in defaults.

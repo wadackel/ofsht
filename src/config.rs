@@ -580,6 +580,46 @@ mod tests {
 
     #[test]
     #[serial_test::serial]
+    fn test_global_fzf_filter_option_is_rejected_naming_the_option() {
+        for option in ["--filter=slot-", "--filter", "-f", "-fslot-"] {
+            let xdg_dir = TempDir::new().expect("tempdir xdg");
+            let global_dir = xdg_dir.path().join("ofsht");
+            std::fs::create_dir_all(&global_dir).expect("global dir");
+            std::fs::write(
+                global_dir.join("config.toml"),
+                format!("[integration.fzf]\noptions = [\"--border\", \"{option}\"]\n"),
+            )
+            .expect("write global config");
+            let _xdg = XdgGuard::set(xdg_dir.path());
+            let repo_dir = TempDir::new().expect("tempdir repo");
+
+            let err = Config::load_from_repo_root(repo_dir.path()).expect_err("must be rejected");
+            let msg = format!("{err:#}");
+            assert!(msg.contains(&format!("`{option}`")), "{msg}");
+            assert!(msg.contains("[integration.fzf]"), "{msg}");
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn test_global_fzf_other_options_are_accepted() {
+        let xdg_dir = TempDir::new().expect("tempdir xdg");
+        let global_dir = xdg_dir.path().join("ofsht");
+        std::fs::create_dir_all(&global_dir).expect("global dir");
+        std::fs::write(
+            global_dir.join("config.toml"),
+            "[integration.fzf]\noptions = [\"--height=50%\", \"--border\", \"--select-1\", \"--multi\"]\n",
+        )
+        .expect("write global config");
+        let _xdg = XdgGuard::set(xdg_dir.path());
+        let repo_dir = TempDir::new().expect("tempdir repo");
+
+        let config = Config::load_from_repo_root(repo_dir.path()).expect("must load");
+        assert_eq!(config.integrations.fzf.options.len(), 4);
+    }
+
+    #[test]
+    #[serial_test::serial]
     fn test_compose_project_only_uses_default_integrations() {
         // Point XDG at an empty tempdir so the global file is absent.
         let xdg_dir = TempDir::new().expect("tempdir xdg");
