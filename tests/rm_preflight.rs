@@ -335,6 +335,86 @@ fn paused_rebase_is_refused() {
 }
 
 #[test]
+fn am_in_progress_is_named_as_am_not_rebase() {
+    let fixture = Fixture::new("");
+    let slot_1 = fixture.create("slot-1");
+    std::fs::write(slot_1.join("f"), "base").unwrap();
+    git(&slot_1, &["add", "f"]);
+    git(&slot_1, &["commit", "-q", "-m", "base"]);
+    std::fs::write(slot_1.join("f"), "patched").unwrap();
+    git(&slot_1, &["commit", "-q", "-am", "patched"]);
+    let patches = fixture.temp.path().join("patches");
+    git(
+        &slot_1,
+        &["format-patch", "-q", "-1", "-o", patches.to_str().unwrap()],
+    );
+    git(&slot_1, &["reset", "-q", "--hard", "HEAD~1"]);
+    std::fs::write(slot_1.join("f"), "diverged").unwrap();
+    git(&slot_1, &["commit", "-q", "-am", "diverged"]);
+    let patch = std::fs::read_dir(&patches)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let status = Command::new("git")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args(["am", "-q"])
+        .arg(&patch)
+        .current_dir(&slot_1)
+        .output()
+        .unwrap()
+        .status;
+    assert!(!status.success(), "git am should stop on the conflict");
+
+    let output = fixture.ofsht(&["--color=never", "rm", "--dry-run", "slot-1"]);
+    assert!(!output.status.success());
+    let text = stderr(&output);
+    assert!(
+        text.contains("has an am (applying patches) in progress"),
+        "{text}"
+    );
+    assert!(!text.contains("rebase"), "{text}");
+}
+
+#[test]
+fn rm_of_a_branch_being_rebased_names_the_worktree_not_add() {
+    let fixture = Fixture::new("");
+    let slot_1 = fixture.create("slot-1");
+    std::fs::write(slot_1.join("f"), "A").unwrap();
+    git(&slot_1, &["add", "f"]);
+    git(&slot_1, &["commit", "-q", "-m", "A"]);
+    git(&slot_1, &["checkout", "-q", "-b", "b3", "HEAD~1"]);
+    std::fs::write(slot_1.join("f"), "B").unwrap();
+    git(&slot_1, &["add", "f"]);
+    git(&slot_1, &["commit", "-q", "-m", "B"]);
+    let status = Command::new("git")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args(["rebase", "-q", "slot-1"])
+        .current_dir(&slot_1)
+        .output()
+        .unwrap()
+        .status;
+    assert!(!status.success(), "the rebase should stop on the conflict");
+
+    let output = fixture.ofsht(&["--color=never", "rm", "--dry-run", "b3"]);
+    assert!(!output.status.success());
+    let text = stderr(&output);
+    assert!(text.contains("Worktree not found: b3"), "{text}");
+    assert!(!text.contains("ofsht add"), "{text}");
+    assert!(
+        text.contains("checked out by the worktree") && text.contains("rebasing"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Name that worktree instead: slot-1"),
+        "{text}"
+    );
+}
+
+#[test]
 fn merge_in_progress_is_refused() {
     let fixture = Fixture::new("");
     let slot_1 = fixture.create("slot-1");

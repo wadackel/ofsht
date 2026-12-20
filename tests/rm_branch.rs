@@ -376,3 +376,26 @@ fn test_rm_creation_branch_checked_out_elsewhere() {
     assert!(branch_exists(&repo, "slot-1"));
     assert!(slot_2.exists());
 }
+
+#[test]
+fn test_rm_in_repository_without_commits_does_not_claim_a_kept_branch() {
+    let temp = assert_fs::TempDir::new().unwrap();
+    let repo_dir = temp.child("test-repo");
+    repo_dir.create_dir_all().unwrap();
+    git(repo_dir.path(), &["init", "-b", "main"]);
+    Command::cargo_bin("ofsht")
+        .unwrap()
+        .args(["add", "f1"])
+        .current_dir(repo_dir.path())
+        .assert()
+        .success();
+    assert!(!branch_exists(repo_dir.path(), "f1"));
+
+    Command::cargo_bin("ofsht")
+        .unwrap()
+        .args(["rm", "f1"])
+        .current_dir(repo_dir.path())
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Kept branch").not());
+}

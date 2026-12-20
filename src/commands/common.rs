@@ -6,6 +6,8 @@ use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 
 use crate::domain::worktree::{bare_main_worktree, NameResolution, WorktreeEntry, WorktreeList};
+use crate::domain::worktree_state::Operation;
+use crate::integrations::git::worktree_state::{inspect_where, StatusMode};
 use crate::integrations::git::{GitClient, RealGitClient};
 use crate::path_utils::{canonicalize_allow_missing, display_path};
 
@@ -101,6 +103,27 @@ pub fn ambiguous_name_error(name: &str, entries: &[&WorktreeEntry]) -> anyhow::E
     )
 }
 
+/// `name` as one shell word
+fn shell_argument(name: &str) -> String {
+    if !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/_.-".contains(c))
+    {
+        name.to_string()
+    } else {
+        format!("'{}'", name.replace('\'', "'\\''"))
+    }
+}
+
+/// A name `rm` accepts for `entry`: its short name, or its absolute path where none reaches it
+///
+/// `display_name` falls back to a `~/` path, which `shell_argument` quotes and no command expands.
+fn worktree_argument(list: &WorktreeList, entry: &WorktreeEntry, root: Option<&Path>) -> String {
+    list.short_name(entry, root)
+        .unwrap_or_else(|| crate::path_utils::normalize_absolute_path(Path::new(&entry.path)))
+}
+
 /// Explain a failed lookup and suggest a branch checkout or existing worktree names.
 #[must_use]
 pub fn worktree_not_found_error(
@@ -113,21 +136,24 @@ pub fn worktree_not_found_error(
     if let Some(main) = list.main() {
         match RealGitClient.branch_exists(name, Some(Path::new(&main.path))) {
             Ok(true) => {
-                let argument = if !name.is_empty()
-                    && name
-                        .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || "/_.-".contains(c))
-                {
-                    name.to_string()
-                } else {
-                    format!("'{}'", name.replace('\'', "'\\''"))
-                };
+                // `add` cannot check the branch out while a rebase or bisect holds it, so name
+                // the worktree that does instead of suggesting `add`
+                if let Some(entry) = list.non_main().iter().find(|entry| {
+                    entry.branch.is_none() && entry.state.operation_branch.as_deref() == Some(name)
+                }) {
+                    let operation = entry.state.operation.map_or("busy", Operation::label);
+                    return anyhow::anyhow!(
+                        "{message}\nThe branch is checked out by the worktree {} while it is {operation}.\nName that worktree instead: {}",
+                        display_path(Path::new(&entry.path)),
+                        shell_argument(&worktree_argument(list, entry, root))
+                    );
+                }
                 let separator = if name.starts_with('-') { "-- " } else { "" };
                 let command = match crate::integrations::gh::BranchInput::parse(name) {
                     crate::integrations::gh::BranchInput::Github(_) => "create",
                     crate::integrations::gh::BranchInput::Plain(_) => "add",
                 };
-                return anyhow::anyhow!("{message}\nA local branch exists, but no worktree resolved for it.\nUse: ofsht {command} {separator}{argument}");
+                return anyhow::anyhow!("{message}\nA local branch exists, but no worktree resolved for it.\nUse: ofsht {command} {separator}{}", shell_argument(name));
             }
             Ok(false) => {}
             Err(error) => return error.context(message),
@@ -185,7 +211,7 @@ pub fn resolve_worktree_target(
 
     // Parse worktrees, passing the current path so list.current() resolves
     // the active entry for "." removal.
-    let list = WorktreeList::parse(list_stdout, current_path_opt);
+    let mut list = WorktreeList::parse(list_stdout, current_path_opt);
     let main_entry = list
         .main()
         .context("git worktree list returned no entries")?;
@@ -228,6 +254,15 @@ pub fn resolve_worktree_target(
             NameResolution::NotFound => {
                 let canonical_input = canonicalize_allow_missing(Path::new(name));
                 if canonical_input == canonicalize_allow_missing(Path::new(&main_path)) {
+                    anyhow::bail!("Cannot remove main worktree");
+                }
+                // A detached worktree may hold the name as the branch it is rebasing or bisecting
+                let repo = PathBuf::from(&main_path);
+                inspect_where(&mut list, &repo, StatusMode::Skip, |entry| {
+                    entry.branch.is_none()
+                });
+                // `cd` takes the branch a detached main worktree is rebasing to that worktree
+                if list.main().and_then(WorktreeEntry::navigation_branch) == Some(name) {
                     anyhow::bail!("Cannot remove main worktree");
                 }
                 return Err(worktree_not_found_error(name, &list, root, false));
