@@ -541,6 +541,9 @@ fn main_rebase_navigation_and_detached_display() {
         String::from_utf8(out.stdout).unwrap(),
         format!("{}\n", f.repo.display())
     );
+    let rm = f.run(&["rm", "main"]);
+    assert!(!rm.status.success());
+    assert!(String::from_utf8_lossy(&rm.stderr).contains("Cannot remove main worktree"));
     f.git(&f.repo, &["rebase", "--abort"]);
     f.git(&f.repo, &["switch", "--detach"]);
     let table = String::from_utf8(f.run(&["ls", "--show-path"]).stdout).unwrap();

@@ -206,7 +206,8 @@ fn remove_worktree_internal(
                     line(
                         color::success(color_mode, format!("Deleted branch: {branch}")).to_string(),
                     );
-                } else if warn {
+                } else if warn && git.branch_exists(&branch, Some(repo_root)).unwrap_or(true) {
+                    // A worktree on an unborn branch names a ref that was never created
                     line(
                         color::warn(
                             color_mode,
@@ -380,25 +381,32 @@ fn unrecoverable_work(
         Ok(git_dir) => {
             let git_dir = std::path::Path::new(git_dir.trim());
             let has = |name: &str| git_dir.join(name).exists();
-            let operation = if has("rebase-merge") || has("rebase-apply") {
-                Some("rebase")
+            // `git am` keeps its state in rebase-apply too, marked by `applying`
+            let operation = if has("rebase-merge") {
+                Some("a rebase")
+            } else if has("rebase-apply") {
+                Some(if has("rebase-apply/applying") {
+                    "an am (applying patches)"
+                } else {
+                    "a rebase"
+                })
             } else if has("MERGE_HEAD") {
-                Some("merge")
+                Some("a merge")
             } else if has("CHERRY_PICK_HEAD") {
-                Some("cherry-pick")
+                Some("a cherry-pick")
             } else if has("REVERT_HEAD") {
-                Some("revert")
+                Some("a revert")
             } else if has("BISECT_LOG") {
-                Some("bisect")
+                Some("a bisect")
             } else if has("sequencer") {
                 // A resolved multi-commit cherry-pick or revert leaves only the sequencer
-                Some("cherry-pick or revert")
+                Some("a cherry-pick or revert")
             } else {
                 None
             };
             if let Some(operation) = operation {
                 reasons.push(format!(
-                    "has a {operation} in progress (use --force to abandon it)"
+                    "has {operation} in progress (use --force to abandon it)"
                 ));
             }
         }
