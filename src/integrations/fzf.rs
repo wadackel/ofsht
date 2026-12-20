@@ -80,7 +80,7 @@ impl FzfPicker for RealFzfPicker {
         // Build fzf command
         let mut cmd = Command::new("fzf");
 
-        // Add multi-select if requested
+        // Multi-select stays before the config so its options (such as `--multi=3`) still apply
         if multi {
             cmd.arg("--multi");
         }
@@ -88,6 +88,13 @@ impl FzfPicker for RealFzfPicker {
         // Add extra options from config
         for opt in &self.extra_options {
             cmd.arg(opt);
+        }
+
+        // Later options win, so these override FZF_DEFAULT_OPTS and the config: a picker the
+        // user cannot see would select (or, for `rm`, remove) without a choice.
+        cmd.args(["--no-select-1", "--no-exit-0"]);
+        if !multi {
+            cmd.arg("--no-multi");
         }
 
         // Raw paths would split metadata fields; printf decodes the quoted octal argument as data.
@@ -413,6 +420,72 @@ mod tests {
                     .is_empty());
             },
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[serial_test::serial]
+    fn picker_options_that_skip_selection_are_overridden_last() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let log = temp.path().join("args");
+        let stub = temp.path().join("fzf");
+        std::fs::write(
+            &stub,
+            format!(
+                "#!/bin/sh\n[ \"$1\" = --help ] && exit 0\nprintf '%s\\n' \"$@\" > '{}'\ncat >/dev/null\nexit 130\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!(
+            "{}:{}",
+            temp.path().display(),
+            std::env::var("PATH").unwrap()
+        );
+        let items = [FzfItem {
+            display: "label".to_string(),
+            value: "/tmp/path".to_string(),
+        }];
+        let user_options = [
+            "--select-1",
+            "--exit-0",
+            "--multi",
+            "--no-multi",
+            "--height=40%",
+        ]
+        .map(String::from)
+        .to_vec();
+        temp_env::with_var("PATH", Some(path.as_str()), || {
+            for multi in [false, true] {
+                RealFzfPicker::new(user_options.clone())
+                    .pick(&items, multi)
+                    .unwrap();
+                let args = std::fs::read_to_string(&log).unwrap();
+                let args: Vec<&str> = args.lines().collect();
+                let position = |arg: &str| args.iter().rposition(|a| *a == arg).unwrap();
+                assert!(
+                    position("--no-select-1") > position("--select-1"),
+                    "{args:?}"
+                );
+                assert!(position("--no-exit-0") > position("--exit-0"), "{args:?}");
+                if multi {
+                    // The caller's --multi precedes the user's options, as before.
+                    assert!(
+                        args.iter().position(|a| *a == "--multi") == Some(0),
+                        "{args:?}"
+                    );
+                    assert_eq!(
+                        args.iter().filter(|a| **a == "--no-multi").count(),
+                        1,
+                        "{args:?}"
+                    );
+                } else {
+                    assert!(position("--no-multi") > position("--multi"), "{args:?}");
+                }
+            }
+        });
     }
 
     struct MockFzfPicker {

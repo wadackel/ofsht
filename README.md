@@ -618,6 +618,8 @@ close_on_rm = false
 enabled = true  # Default: true
 ```
 
+`options` and `FZF_DEFAULT_OPTS` still apply to what ofsht does not set itself (colors, key bindings), but ofsht overrides `--select-1` and `--exit-0` so the picker is always shown, and `--multi` for `cd` and `switch`, which pick one worktree. `--filter` / `-f` in `options` is a config error, because fzf would select without showing the picker.
+
 ### Sync Hook Operations
 
 After adding new shared files to your hook configuration, use `sync` to apply them to all existing worktrees:

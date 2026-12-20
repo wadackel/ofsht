@@ -1,5 +1,6 @@
 //! Configuration schema and type definitions
 
+use anyhow::Result;
 use serde::Deserialize;
 use std::fmt;
 
@@ -164,6 +165,28 @@ impl Default for FzfConfig {
 
 const fn default_fzf_enabled() -> bool {
     true
+}
+
+impl FzfConfig {
+    /// Reject options that would let fzf choose without the user.
+    ///
+    /// fzf has no `--no-filter`, so ofsht cannot override a filter after the
+    /// fact: with one set, `rm` would remove every match without a picker.
+    ///
+    /// # Errors
+    /// Returns an error naming the first `--filter` / `-f` option found.
+    pub fn validate(&self) -> Result<()> {
+        if let Some(option) = self.options.iter().find(|option| is_filter_option(option)) {
+            anyhow::bail!(
+                "`{option}` is not allowed in [integration.fzf] options: it makes fzf select without showing the picker"
+            );
+        }
+        Ok(())
+    }
+}
+
+fn is_filter_option(option: &str) -> bool {
+    option == "--filter" || option.starts_with("--filter=") || option.starts_with("-f")
 }
 
 /// tmux integration behavior
