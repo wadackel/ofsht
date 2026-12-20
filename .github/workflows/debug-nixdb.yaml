@@ -1,0 +1,37 @@
+name: debug-nixdb
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  dump:
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [default, upstream, tag3245, tag3245-det]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: DeterminateSystems/nix-installer-action@v22
+        if: matrix.variant == 'default'
+      - uses: DeterminateSystems/nix-installer-action@v22
+        if: matrix.variant == 'upstream'
+        with:
+          determinate: false
+      - uses: DeterminateSystems/nix-installer-action@v22
+        if: matrix.variant == 'tag3245'
+        with:
+          source-tag: v3.24.5
+      - uses: DeterminateSystems/nix-installer-action@v22
+        if: matrix.variant == 'tag3245-det'
+        with:
+          source-tag: v3.24.5
+          determinate: false
+      - name: fresh
+        run: |
+          nix --version
+          ls -a /nix/store | head -5 | sed 's/^/STORE /'
+          ls -ld /nix/store/.links | sed 's/^/LINKS /'
+          grep -v '^#' /etc/nix/nix.conf | sed 's/^/CONF /'
+          nix config show | grep -E "^(auto-optimise-store)" | sed 's/^/CONF2 /'
+          sudo sqlite3 /nix/var/nix/db/db.sqlite 'select count(*) from pragma_table_info("ValidPaths")' | sed 's/^/COLS /'
