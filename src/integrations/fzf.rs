@@ -1,6 +1,7 @@
 #![allow(clippy::missing_errors_doc)]
 #![allow(clippy::must_use_candidate)]
 use anyhow::{Context, Result};
+use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -22,8 +23,8 @@ fn encode_path(path: &str) -> String {
     encoded
 }
 
-fn supports_accept_nth() -> Result<bool> {
-    let output = Command::new("fzf")
+fn supports_accept_nth(program: &OsStr) -> Result<bool> {
+    let output = Command::new(program)
         .arg("--help")
         .env_remove("FZF_DEFAULT_OPTS")
         .env_remove("FZF_DEFAULT_OPTS_FILE")
@@ -55,12 +56,26 @@ pub trait FzfPicker {
 /// Real fzf implementation
 #[derive(Debug)]
 pub struct RealFzfPicker {
+    program: OsString,
     extra_options: Vec<String>,
 }
 
 impl RealFzfPicker {
-    pub const fn new(extra_options: Vec<String>) -> Self {
-        Self { extra_options }
+    pub fn new(extra_options: Vec<String>) -> Self {
+        Self {
+            program: OsString::from("fzf"),
+            extra_options,
+        }
+    }
+
+    /// Tests point this at a stub by path: swapping `PATH` would also redirect the `fzf`
+    /// that tests running in parallel spawn.
+    #[cfg(test)]
+    fn with_program(program: impl Into<OsString>, extra_options: Vec<String>) -> Self {
+        Self {
+            program: program.into(),
+            extra_options,
+        }
     }
 }
 
@@ -79,7 +94,7 @@ impl FzfPicker for RealFzfPicker {
         let input = records.join("\0") + "\0";
 
         // Build fzf command
-        let mut cmd = Command::new("fzf");
+        let mut cmd = Command::new(&self.program);
 
         // Multi-select stays before the config so its options (such as `--multi=3`) still apply
         if multi {
@@ -110,7 +125,7 @@ impl FzfPicker for RealFzfPicker {
             "--nth",
             "1..",
         ]);
-        if supports_accept_nth()? {
+        if supports_accept_nth(&self.program)? {
             cmd.arg("--accept-nth=1..");
         }
         cmd.arg("--preview").arg(PREVIEW_COMMAND);
@@ -417,44 +432,32 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    #[serial_test::serial]
     fn old_picker_without_accept_nth_and_cancel_are_supported() {
         use std::os::unix::fs::PermissionsExt;
         let temp = tempfile::tempdir().unwrap();
         let stub = temp.path().join("fzf");
         std::fs::write(&stub, "#!/bin/sh\n[ \"$1\" = --help ] && echo '--read0 --print0' && exit 0\ncancel=0\nfor arg do\n [ \"$arg\" = --accept-nth=1.. ] && exit 2\n [ \"$arg\" = --cancel ] && cancel=1\ndone\nif [ \"$cancel\" = 1 ]; then cat >/dev/null; exit 130; fi\ncat\n").unwrap();
         std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let path = format!(
-            "{}:{}",
-            temp.path().display(),
-            std::env::var("PATH").unwrap()
+        let items = [FzfItem {
+            display: "label".to_string(),
+            value: "/tmp/path".to_string(),
+        }];
+        assert_eq!(
+            RealFzfPicker::with_program(&stub, vec![])
+                .pick(&items, false)
+                .unwrap(),
+            vec!["/tmp/path"]
         );
-        temp_env::with_vars(
-            [
-                ("PATH", Some(path.as_str())),
-                ("FZF_DEFAULT_OPTS", None),
-                ("FZF_DEFAULT_OPTS_FILE", None),
-            ],
-            || {
-                let items = [FzfItem {
-                    display: "label".to_string(),
-                    value: "/tmp/path".to_string(),
-                }];
-                assert_eq!(
-                    RealFzfPicker::new(vec![]).pick(&items, false).unwrap(),
-                    vec!["/tmp/path"]
-                );
-                assert!(RealFzfPicker::new(vec!["--cancel".to_string()])
-                    .pick(&items, true)
-                    .unwrap()
-                    .is_empty());
-            },
+        assert!(
+            RealFzfPicker::with_program(&stub, vec!["--cancel".to_string()])
+                .pick(&items, true)
+                .unwrap()
+                .is_empty()
         );
     }
 
     #[cfg(unix)]
     #[test]
-    #[serial_test::serial]
     fn picker_options_that_skip_selection_are_overridden_last() {
         use std::os::unix::fs::PermissionsExt;
         let temp = tempfile::tempdir().unwrap();
@@ -469,11 +472,6 @@ mod tests {
         )
         .unwrap();
         std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let path = format!(
-            "{}:{}",
-            temp.path().display(),
-            std::env::var("PATH").unwrap()
-        );
         let items = [FzfItem {
             display: "label".to_string(),
             value: "/tmp/path".to_string(),
@@ -487,35 +485,33 @@ mod tests {
         ]
         .map(String::from)
         .to_vec();
-        temp_env::with_var("PATH", Some(path.as_str()), || {
-            for multi in [false, true] {
-                RealFzfPicker::new(user_options.clone())
-                    .pick(&items, multi)
-                    .unwrap();
-                let args = std::fs::read_to_string(&log).unwrap();
-                let args: Vec<&str> = args.lines().collect();
-                let position = |arg: &str| args.iter().rposition(|a| *a == arg).unwrap();
+        for multi in [false, true] {
+            RealFzfPicker::with_program(&stub, user_options.clone())
+                .pick(&items, multi)
+                .unwrap();
+            let args = std::fs::read_to_string(&log).unwrap();
+            let args: Vec<&str> = args.lines().collect();
+            let position = |arg: &str| args.iter().rposition(|a| *a == arg).unwrap();
+            assert!(
+                position("--no-select-1") > position("--select-1"),
+                "{args:?}"
+            );
+            assert!(position("--no-exit-0") > position("--exit-0"), "{args:?}");
+            if multi {
+                // The caller's --multi precedes the user's options, as before.
                 assert!(
-                    position("--no-select-1") > position("--select-1"),
+                    args.iter().position(|a| *a == "--multi") == Some(0),
                     "{args:?}"
                 );
-                assert!(position("--no-exit-0") > position("--exit-0"), "{args:?}");
-                if multi {
-                    // The caller's --multi precedes the user's options, as before.
-                    assert!(
-                        args.iter().position(|a| *a == "--multi") == Some(0),
-                        "{args:?}"
-                    );
-                    assert_eq!(
-                        args.iter().filter(|a| **a == "--no-multi").count(),
-                        1,
-                        "{args:?}"
-                    );
-                } else {
-                    assert!(position("--no-multi") > position("--multi"), "{args:?}");
-                }
+                assert_eq!(
+                    args.iter().filter(|a| **a == "--no-multi").count(),
+                    1,
+                    "{args:?}"
+                );
+            } else {
+                assert!(position("--no-multi") > position("--multi"), "{args:?}");
             }
-        });
+        }
     }
 
     struct MockFzfPicker {
