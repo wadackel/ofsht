@@ -214,10 +214,11 @@ fn test_rm_completion_shows_worktrees_and_flags() {
         candidates.contains(&"feature-2".to_string()),
         "Expected feature-2 in candidates: {candidates:?}"
     );
+    // `rm` always refuses the main worktree, so it is not offered
     assert!(
-        candidates.contains(&"@".to_string()),
-        "Expected @ in candidates: {candidates:?}"
-    ); // main worktree marker
+        !candidates.contains(&"@".to_string()),
+        "Unexpected @ in candidates: {candidates:?}"
+    );
 
     // May also show flags (standard CLI behavior, matches git/cargo/docker)
     // This is acceptable - users can filter by typing the first character
@@ -366,5 +367,49 @@ fn test_add_branch_completion_offers_local_branches_only() {
     assert!(
         start_points.contains(&"origin/foo".to_string()),
         "Remote-tracking branch missing from start points: {start_points:?}"
+    );
+}
+
+#[test]
+#[serial]
+fn test_sync_completion_omits_main_worktree() {
+    let repo = GitTestRepo::new();
+    repo.create_worktree("feature");
+
+    let candidates = get_completions(&["sync", ""], repo.path());
+
+    assert!(
+        candidates.contains(&"feature".to_string()),
+        "Expected feature in candidates: {candidates:?}"
+    );
+    assert!(
+        !candidates.contains(&"@".to_string()),
+        "Unexpected @ in candidates: {candidates:?}"
+    );
+}
+
+#[test]
+#[serial]
+fn test_cd_completion_lists_worktrees_in_ls_order_on_every_call() {
+    let repo = GitTestRepo::new();
+    for number in [10, 2, 1, 11, 3] {
+        repo.create_worktree(&format!("slot-{number}"));
+    }
+    let expected = ["@", "slot-1", "slot-2", "slot-3", "slot-10", "slot-11"];
+    // The directory names (`worktree-slot-N`) and the flags are also offered
+    let branches = |args: &[&str]| -> Vec<String> {
+        get_completions(args, repo.path())
+            .into_iter()
+            .filter(|name| name == "@" || name.starts_with("slot-"))
+            .collect()
+    };
+
+    for _ in 0..5 {
+        assert_eq!(branches(&["cd", ""]), expected);
+    }
+    assert_eq!(
+        branches(&["rm", ""]),
+        &expected[1..],
+        "rm lists the same order without @"
     );
 }

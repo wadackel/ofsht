@@ -1,6 +1,5 @@
 use clap::{Parser, Subcommand};
 use clap_complete::engine::{ArgValueCompleter, CompletionCandidate};
-use std::collections::HashSet;
 use std::ffi::OsStr;
 
 use crate::integrations::git::{GitClient, RealGitClient};
@@ -49,7 +48,7 @@ pub enum Commands {
         #[arg(add = ArgValueCompleter::new(list_git_branches))]
         branch: Option<String>,
         /// Linked worktree to reuse when the branch has no existing checkout
-        #[arg(long = "in", value_name = "WORKTREE", add = ArgValueCompleter::new(list_pool_worktrees))]
+        #[arg(long = "in", value_name = "WORKTREE", add = ArgValueCompleter::new(list_linked_worktrees))]
         worktree: Option<String>,
     },
     /// Create a new worktree without navigation
@@ -82,7 +81,7 @@ pub enum Commands {
     /// When no targets are provided, fzf will be used for interactive multi-selection (if enabled)
     Rm {
         /// Worktree name(s) to remove (optional with fzf)
-        #[arg(num_args = 0.., value_name = "TARGET", add = ArgValueCompleter::new(list_git_worktrees))]
+        #[arg(num_args = 0.., value_name = "TARGET", add = ArgValueCompleter::new(list_linked_worktrees))]
         targets: Vec<String>,
         /// Keep the worktree's branches instead of deleting them
         #[arg(long, conflicts_with = "force_branch")]
@@ -145,7 +144,7 @@ pub enum Commands {
     /// When no flags are specified, all actions are executed.
     Sync {
         /// Worktree targets: branch, name, path, or . for the current worktree
-        #[arg(num_args = 0.., value_name = "TARGET", add = ArgValueCompleter::new(list_git_worktrees))]
+        #[arg(num_args = 0.., value_name = "TARGET", add = ArgValueCompleter::new(list_linked_worktrees))]
         targets: Vec<String>,
         /// Replace differing copied files, discarding their local changes
         #[arg(long)]
@@ -225,11 +224,12 @@ pub fn list_git_branches(current: &OsStr) -> Vec<CompletionCandidate> {
         .collect()
 }
 
-fn list_pool_worktrees(current: &OsStr) -> Vec<CompletionCandidate> {
-    list_git_worktrees(current)
-        .into_iter()
-        .filter(|candidate| candidate.get_value() != "@")
-        .collect()
+/// List the linked worktrees for completion, without the main worktree's `@`
+///
+/// For commands that always refuse the main worktree (`rm`, `sync`, `switch --in`).
+#[must_use]
+pub fn list_linked_worktrees(current: &OsStr) -> Vec<CompletionCandidate> {
+    worktree_candidates(current, false)
 }
 
 /// List Git worktrees for completion
@@ -237,21 +237,16 @@ fn list_pool_worktrees(current: &OsStr) -> Vec<CompletionCandidate> {
 /// Returns empty Vec if git command fails
 /// Filters worktree branch names by the provided prefix
 /// Includes "@" as the main worktree
+#[must_use]
 pub fn list_git_worktrees(current: &OsStr) -> Vec<CompletionCandidate> {
+    worktree_candidates(current, true)
+}
+
+fn worktree_candidates(current: &OsStr, include_main: bool) -> Vec<CompletionCandidate> {
     let git = RealGitClient;
     let Ok(stdout) = git.list_worktrees(None) else {
         return Vec::new();
     };
-
-    let prefix = current.to_string_lossy();
-
-    // Use HashSet to deduplicate branch names and short names
-    let mut candidates_set = HashSet::new();
-
-    // Always include "@" if it matches the prefix
-    if "@".starts_with(&*prefix) {
-        candidates_set.insert("@".to_string());
-    }
 
     let list = crate::domain::worktree::WorktreeList::parse(&stdout, None);
 
@@ -263,30 +258,57 @@ pub fn list_git_worktrees(current: &OsStr) -> Vec<CompletionCandidate> {
             crate::domain::worktree::worktree_root_from_template(&config.worktree.dir, &repo_root)
         });
 
+    ordered_worktree_names(
+        &list,
+        root.as_deref(),
+        include_main,
+        &current.to_string_lossy(),
+    )
+    .into_iter()
+    .map(CompletionCandidate::new)
+    .collect()
+}
+
+/// Names that reach a worktree, in the order `ofsht ls` lists the worktrees
+///
+/// The shell registers the completer with `-o nosort`, so this order is what the user sees.
+fn ordered_worktree_names(
+    list: &crate::domain::worktree::WorktreeList,
+    root: Option<&std::path::Path>,
+    include_main: bool,
+    prefix: &str,
+) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    let mut push = |name: String| {
+        if name.starts_with(prefix) && !names.contains(&name) {
+            names.push(name);
+        }
+    };
+
+    if include_main {
+        push("@".to_string());
+    }
+
     // Offer a branch name or short name only when typing it reaches the same worktree
     for entry in list.non_main() {
         if let Some(branch) = &entry.branch {
-            if list.reaches(branch, entry, root.as_deref()) {
-                candidates_set.insert(branch.clone());
+            if list.reaches(branch, entry, root) {
+                push(branch.clone());
             }
         }
-        if let Some(name) = list.short_name(entry, root.as_deref()) {
-            candidates_set.insert(name);
+        if let Some(name) = list.short_name(entry, root) {
+            push(name);
         }
     }
 
-    // Filter by prefix and convert to CompletionCandidate
-    candidates_set
-        .into_iter()
-        .filter(|name| name.starts_with(&*prefix))
-        .map(CompletionCandidate::new)
-        .collect()
+    names
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::domain::worktree::WorktreeList;
+    use std::collections::HashSet;
 
     #[test]
     fn verify_cli() {
@@ -413,6 +435,25 @@ branch refs/heads/feature-b
         assert!(
             result.contains(&"feat".to_string()),
             "non-main branch must still be present: {result:?}"
+        );
+    }
+
+    #[test]
+    fn test_ordered_worktree_names_follow_list_order_with_main_first() {
+        let output = "worktree /repo\nbranch refs/heads/main\n\n\
+worktree /wt/slot-10\nbranch refs/heads/slot-10\n\n\
+worktree /wt/slot-2\nbranch refs/heads/slot-2\n\n\
+worktree /wt/slot-1\nbranch refs/heads/slot-1\n\n";
+        let list = WorktreeList::parse(output, None);
+        let root = std::path::Path::new("/wt");
+
+        assert_eq!(
+            ordered_worktree_names(&list, Some(root), true, ""),
+            ["@", "slot-1", "slot-2", "slot-10"]
+        );
+        assert_eq!(
+            ordered_worktree_names(&list, Some(root), false, "slot-1"),
+            ["slot-1", "slot-10"]
         );
     }
 
