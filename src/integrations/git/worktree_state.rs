@@ -35,6 +35,9 @@ pub fn inspect_where(
 ) {
     let common = common_directory(repo);
     let inspect_one = |index: usize, entry: &mut WorktreeEntry| {
+        // An entry inspected before keeps no verdict from that pass
+        entry.state.error = None;
+        entry.state.missing = false;
         let result = common
             .as_ref()
             .map_err(|error| anyhow::anyhow!("{error:#}"))
