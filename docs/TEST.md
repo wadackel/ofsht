@@ -11,7 +11,7 @@ This document describes the procedures for manually verifying each feature of of
 ## Prerequisites
 
 - Rust and cargo installed
-- Git installed
+- Git 2.36 or later installed
 - (Optional) zoxide installed
 
 ## Build
