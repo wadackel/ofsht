@@ -44,7 +44,10 @@ pub trait GitClient {
         dir: Option<&Path>,
     ) -> Result<()>;
 
-    /// Run `git worktree list --porcelain`.
+    /// Run `git worktree list --porcelain -z` and return the NUL-delimited output.
+    ///
+    /// Read it with `WorktreeList::parse`, `locked_paths`, `detached_heads` or
+    /// `bare_main_worktree`; splitting on newlines cuts a path that contains one.
     fn list_worktrees(&self, dir: Option<&Path>) -> Result<String>;
 
     /// Run `git worktree remove <path>`, with `--force` when `force`.
