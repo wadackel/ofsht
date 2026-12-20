@@ -4,7 +4,7 @@ use std::sync::Mutex;
 
 use super::{build_command, git_path, path_from_git, run_capturing_bytes, RealGitClient};
 use crate::domain::worktree::{WorktreeEntry, WorktreeList};
-use crate::domain::worktree_state::Operation;
+use crate::domain::worktree_state::{Operation, WorktreeState};
 
 /// How much of `git status` an inspection collects
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -35,9 +35,12 @@ pub fn inspect_where(
 ) {
     let common = common_directory(repo);
     let inspect_one = |index: usize, entry: &mut WorktreeEntry| {
-        // An entry inspected before keeps no verdict from that pass
-        entry.state.error = None;
-        entry.state.missing = false;
+        // Only the registry's locked and prunable survive: a second pass starts from nothing
+        entry.state = WorktreeState {
+            locked: entry.state.locked.take(),
+            prunable: entry.state.prunable.take(),
+            ..WorktreeState::default()
+        };
         let result = common
             .as_ref()
             .map_err(|error| anyhow::anyhow!("{error:#}"))
