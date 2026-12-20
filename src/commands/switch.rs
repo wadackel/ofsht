@@ -15,6 +15,7 @@ use crate::integrations::gh::{self, GhClient, PrInfo};
 use crate::integrations::git::worktree_state::StatusMode;
 use crate::integrations::git::{worktree_state, GitClient, RealGitClient};
 use crate::integrations::zoxide::{self, ZoxideClient};
+use crate::service::check_branch_name;
 
 enum Source {
     Plain,
@@ -239,15 +240,7 @@ fn discover(ctx: &CommandContext, input: &str) -> Result<Target> {
             source: Source::Plain,
         },
     };
-    if target.branch.starts_with('-') || matches!(target.branch.as_str(), "@" | "HEAD") {
-        bail!("Invalid branch name: {}", target.branch);
-    }
-    ctx.git
-        .run(
-            &["check-ref-format", &format!("refs/heads/{}", target.branch)],
-            Some(&ctx.repo_root),
-        )
-        .context("Invalid branch name")?;
+    check_branch_name(&ctx.git, &target.branch, &ctx.repo_root)?;
     Ok(target)
 }
 

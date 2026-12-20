@@ -55,6 +55,17 @@ Verify created directory:
 ls -la ../demo-ofsht-worktrees/feature-awesome
 ```
 
+Invalid names and failed creation:
+
+```bash
+ofsht add ''               # Expected: Invalid branch name: ""
+ofsht add -- -x            # Expected: Invalid branch name: "-x" (no git usage text)
+ofsht add @                # Expected: Invalid branch name: "@"
+mkdir -p ../demo-ofsht-worktrees/occupied && touch ../demo-ofsht-worktrees/occupied/file
+ofsht add occupied         # Expected: git's "already exists" error
+git branch --list occupied # prints nothing: the failed add left no branch
+```
+
 #### 2-2. Create with Start Point Branch
 
 First, create a test branch:

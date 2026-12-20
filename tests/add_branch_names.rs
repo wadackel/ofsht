@@ -340,6 +340,191 @@ fn add_at_existing_worktree_path_is_refused() {
     assert!(!branch_exists(&fixture, "slot-1"));
 }
 
+fn local_branches(fixture: &Fixture) -> Vec<String> {
+    git_output(
+        &fixture.repo,
+        &["for-each-ref", "--format=%(refname)", "refs/heads"],
+    )
+    .lines()
+    .map(str::to_string)
+    .collect()
+}
+
+/// A non-empty directory where `name` would go, which `git worktree add` refuses after it
+/// created the branch
+fn occupy_worktree_path(fixture: &Fixture, name: &str) {
+    let dir = fixture.worktree(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("file"), "f").unwrap();
+}
+
+#[test]
+fn failed_add_leaves_no_new_branch() {
+    let fixture = Fixture::new();
+    let before = local_branches(&fixture);
+
+    for (command, name, start_point) in [
+        ("add", "pre", None),
+        ("create", "pre-create", None),
+        ("add", "pre-start", Some("main")),
+    ] {
+        occupy_worktree_path(&fixture, name);
+        let mut args = vec![command, name];
+        args.extend(start_point);
+        let output = fixture.ofsht(&args);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{name}: {stderr}");
+        assert!(stderr.contains("already exists"), "{name}: {stderr}");
+    }
+    assert_eq!(local_branches(&fixture), before);
+}
+
+#[test]
+fn failed_add_leaves_no_upstream_for_the_removed_branch() {
+    let fixture = Fixture::new();
+    // Another branch whose name starts with "foo."
+    git(
+        &fixture.repo,
+        &["config", "branch.foo.bar.description", "x"],
+    );
+    occupy_worktree_path(&fixture, "foo");
+
+    let output = fixture.ofsht(&["add", "foo", "origin/foo"]);
+    assert!(!output.status.success());
+    assert!(!branch_exists(&fixture, "foo"));
+    let config = Command::new("git")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args(["config", "--get-regexp", "^branch\\.foo\\.[^.]+$"])
+        .current_dir(&fixture.repo)
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&config.stdout), "");
+}
+
+#[test]
+fn failed_add_keeps_branch_config_set_before() {
+    let fixture = Fixture::new();
+    git(
+        &fixture.repo,
+        &["config", "branch.foo.description", "kept by the user"],
+    );
+    occupy_worktree_path(&fixture, "foo");
+
+    let output = fixture.ofsht(&["add", "foo", "origin/foo"]);
+    assert!(!output.status.success());
+    assert!(!branch_exists(&fixture, "foo"));
+    assert_eq!(
+        git_output(&fixture.repo, &["config", "branch.foo.description"]),
+        "kept by the user"
+    );
+}
+
+#[test]
+fn failed_add_keeps_an_existing_branch() {
+    let fixture = Fixture::new();
+    git(&fixture.repo, &["branch", "kept"]);
+    occupy_worktree_path(&fixture, "kept");
+
+    for args in [["add", "kept"].as_slice(), &["add", "kept", "main"]] {
+        let output = fixture.ofsht(args);
+        assert!(!output.status.success(), "{args:?}");
+        assert!(branch_exists(&fixture, "kept"), "{args:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn failing_post_checkout_hook_keeps_the_created_worktree_and_branch() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = Fixture::new();
+    let hook = fixture.repo.join(".git/hooks/post-checkout");
+    std::fs::write(&hook, "#!/bin/sh\nexit 2\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let output = fixture.ofsht(&["add", "hooked"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(stderr.contains("after creating the worktree"), "{stderr}");
+    assert!(!stderr.contains("git branch -D"), "{stderr}");
+    assert!(fixture.worktree("hooked").join(".git").exists());
+    assert!(branch_exists(&fixture, "hooked"));
+}
+
+/// Another process moving the new branch before the failed add cleans up: its commit stays
+#[cfg(unix)]
+#[test]
+fn failed_add_keeps_a_branch_moved_meanwhile() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = Fixture::new();
+    git(&fixture.repo, &["branch", "other", "origin/foo"]);
+    let hook = fixture.repo.join(".git/hooks/reference-transaction");
+    std::fs::write(
+        &hook,
+        "#!/bin/sh\n\
+         [ \"$1\" = committed ] && [ -z \"$MOVED\" ] || exit 0\n\
+         while read -r old new ref; do\n\
+           [ \"$ref\" = refs/heads/moved ] && MOVED=1 git update-ref refs/heads/moved refs/heads/other\n\
+         done\n\
+         exit 0\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    occupy_worktree_path(&fixture, "moved");
+
+    let output = fixture.ofsht(&["add", "moved"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("Kept branch moved: could not delete it"),
+        "{stderr}"
+    );
+    assert_eq!(rev(&fixture, "moved"), rev(&fixture, "other"));
+}
+
+/// Git writes through a dangling symbolic ref, so the branch it created is the ref's target
+#[test]
+fn failed_add_through_dangling_symref_keeps_the_symref() {
+    let fixture = Fixture::new();
+    git(
+        &fixture.repo,
+        &["symbolic-ref", "refs/heads/dang", "refs/heads/nowhere"],
+    );
+    let before = local_branches(&fixture);
+    occupy_worktree_path(&fixture, "dang");
+
+    let output = fixture.ofsht(&["add", "dang"]);
+    assert!(!output.status.success());
+    assert_eq!(local_branches(&fixture), before);
+    assert_eq!(
+        git_output(&fixture.repo, &["symbolic-ref", "refs/heads/dang"]),
+        "refs/heads/nowhere"
+    );
+}
+
+#[test]
+fn add_rejects_invalid_branch_names_before_git() {
+    let fixture = Fixture::new();
+    let before = local_branches(&fixture);
+
+    for command in ["add", "create"] {
+        for name in ["", "-x", "--orphan", "@", "HEAD", "a..b", "@{-1}"] {
+            let output = fixture.ofsht(&[command, "--", name]);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(!output.status.success(), "{command} {name:?}: {stderr}");
+            assert!(
+                stderr.contains(&format!("Invalid branch name: {name:?}")),
+                "{command} {name:?}: {stderr}"
+            );
+            assert!(!stderr.contains("usage:"), "{command} {name:?}: {stderr}");
+        }
+    }
+    assert_eq!(local_branches(&fixture), before);
+    assert!(!fixture.temp.path().join("app-worktrees").exists());
+}
+
 const IN_REPO_CONFIG: &str = "[worktree]\ndir = \".worktrees/{branch}\"\n";
 
 #[test]
