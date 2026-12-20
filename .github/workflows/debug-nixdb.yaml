@@ -6,19 +6,32 @@ permissions:
   contents: read
 jobs:
   dump:
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [default, upstream, tag3245]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6.0.2
         with:
           persist-credentials: false
       - uses: DeterminateSystems/nix-installer-action@v22
+        if: matrix.variant == 'default'
+      - uses: DeterminateSystems/nix-installer-action@v22
+        if: matrix.variant == 'upstream'
+        with:
+          determinate: false
+      - uses: DeterminateSystems/nix-installer-action@v22
+        if: matrix.variant == 'tag3245'
+        with:
+          source-tag: v3.24.5
       - name: fresh db
         run: |
           nix --version
-          sudo ls -la /nix/var/nix/db
-          sudo sqlite3 /nix/var/nix/db/db.sqlite '.schema ValidPaths' 'select * from SchemaMigrations' 'pragma user_version' 'select count(*) from ValidPaths' || true
+          nix config show | grep -E "^(experimental-features|extra-experimental-features|lazy-trees|provenance)" || true
+          cat /etc/nix/nix.conf || true
+          sudo sqlite3 /nix/var/nix/db/db.sqlite 'select count(*) from pragma_table_info("ValidPaths")' 'select * from SchemaMigrations' | sed 's/^/RESULT /'
       - name: after nix develop
         run: |
-          nix develop --command true
-          sudo sqlite3 /nix/var/nix/db/db.sqlite 'PRAGMA wal_checkpoint(TRUNCATE);' '.schema ValidPaths' 'select * from SchemaMigrations' 'pragma user_version' 'select count(*) from ValidPaths'
-          sudo sqlite3 /nix/var/nix/db/db.sqlite '.schema' | head -80
+          nix develop --command true >/dev/null 2>&1
+          sudo sqlite3 /nix/var/nix/db/db.sqlite 'PRAGMA wal_checkpoint(TRUNCATE);' 'select count(*) from pragma_table_info("ValidPaths")' 'select * from SchemaMigrations' | sed 's/^/RESULT2 /'
