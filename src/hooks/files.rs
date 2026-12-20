@@ -208,6 +208,9 @@ pub(super) fn copy_files(
                 );
             });
         };
+        if skip_dangling_symlink(&src_path, &dst_path, &skipped) {
+            continue;
+        }
         let report = copy_path(
             &src_path,
             &dst_path,
@@ -238,6 +241,15 @@ pub(super) fn copy_files(
 struct CopyReport {
     changed: bool,
     skipped: bool,
+}
+
+// Failing here would strand `sync`, which would hit the same link on every retry.
+fn skip_dangling_symlink(src: &Path, dst: &Path, skipped: &impl Fn(&Path, &str)) -> bool {
+    let dangling = src.is_symlink() && !src.exists();
+    if dangling {
+        skipped(dst, "source symlink target is missing or unreadable");
+    }
+    dangling
 }
 
 fn copy_path(
@@ -272,7 +284,11 @@ fn copy_path(
             {
                 continue;
             }
-            let child = copy_path(&path, &dst.join(entry.file_name()), scope, context, skipped)?;
+            let child_dst = dst.join(entry.file_name());
+            if skip_dangling_symlink(&path, &child_dst, skipped) {
+                continue;
+            }
+            let child = copy_path(&path, &child_dst, scope, context, skipped)?;
             report.changed |= child.changed;
             report.skipped |= child.skipped;
         }
@@ -647,5 +663,69 @@ mod tests {
 
         std::fs::remove_dir_all(&src_dir).ok();
         std::fs::remove_dir_all(&dst_dir).ok();
+    }
+
+    #[cfg(unix)]
+    fn dangling_fixture() -> (tempfile::TempDir, tempfile::TempDir) {
+        let src = tempfile::tempdir().unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        let conf = src.path().join("conf");
+        std::fs::create_dir_all(conf.join("sub")).unwrap();
+        std::fs::write(conf.join("a.env"), "a").unwrap();
+        std::fs::write(conf.join("sub/b.env"), "b").unwrap();
+        std::fs::write(conf.join("z.env"), "z").unwrap();
+        std::os::unix::fs::symlink("/nonexistent", conf.join("dangling")).unwrap();
+        (src, dst)
+    }
+
+    #[cfg(unix)]
+    fn run_copy(pattern: &str, src: &Path, dst: &Path, policy: FilePolicy) -> Result<()> {
+        copy_files(
+            pattern,
+            &HookContext {
+                worktree_path: dst.to_path_buf(),
+                file_policy: policy,
+                ..HookContext::for_test(src)
+            },
+            color::ColorMode::Never,
+            false,
+            "  ",
+            &MultiProgress::new(),
+        )
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copying_a_directory_skips_a_dangling_symlink_and_copies_the_rest() {
+        for policy in [
+            FilePolicy::Apply,
+            FilePolicy::Sync { overwrite: false },
+            FilePolicy::Sync { overwrite: true },
+        ] {
+            let (src, dst) = dangling_fixture();
+            run_copy("conf", src.path(), dst.path(), policy).unwrap();
+            assert_eq!(
+                std::fs::read_to_string(dst.path().join("conf/a.env")).unwrap(),
+                "a"
+            );
+            assert_eq!(
+                std::fs::read_to_string(dst.path().join("conf/sub/b.env")).unwrap(),
+                "b"
+            );
+            assert_eq!(
+                std::fs::read_to_string(dst.path().join("conf/z.env")).unwrap(),
+                "z"
+            );
+            assert!(dst.path().join("conf/dangling").symlink_metadata().is_err());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn globbed_dangling_symlink_is_skipped() {
+        let (src, dst) = dangling_fixture();
+        run_copy("conf/**", src.path(), dst.path(), FilePolicy::Apply).unwrap();
+        assert!(dst.path().join("conf/z.env").exists());
+        assert!(dst.path().join("conf/dangling").symlink_metadata().is_err());
     }
 }
