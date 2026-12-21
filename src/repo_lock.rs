@@ -7,15 +7,22 @@ use std::path::Path;
 /// File name of the lock, kept in the repository's common Git directory
 pub const LOCK_FILE_NAME: &str = "ofsht.lock";
 
+/// Environment variable naming the common Git directory whose lock an ancestor process holds
+pub const HELD_ENV: &str = "OFSHT_REPO_LOCK_HELD";
+
 /// An exclusive advisory lock on `<common git dir>/ofsht.lock`, released when dropped
 ///
 /// Git takes no lock between finding that no worktree has a branch and checking it out, so
 /// two commands that check at the same time both pass. The operating system releases the
 /// lock when its holder exits, so a crashed process leaves nothing to clean up, and the
 /// file itself stays in place: deleting it would let a waiter lock a file nobody else opens.
+///
+/// While it is held, the processes this one starts (hooks, and Git with its own hooks) see
+/// [`HELD_ENV`] and pass through the lock of the same repository without taking it.
 #[must_use = "the lock is released when it is dropped"]
 pub struct RepoLock {
-    _file: File,
+    _file: Option<File>,
+    sets_marker: bool,
 }
 
 impl RepoLock {
@@ -27,6 +34,17 @@ impl RepoLock {
     /// # Errors
     /// Returns an error when the lock file cannot be opened or waiting for it fails.
     pub fn acquire(common_dir: &Path) -> Result<Self> {
+        let identity = common_dir
+            .canonicalize()
+            .unwrap_or_else(|_| common_dir.to_path_buf());
+        // A hook started under the lock runs while its parent waits for it to exit, so
+        // waiting for the parent's lock would never end
+        if std::env::var_os(HELD_ENV).is_some_and(|held| Path::new(&held) == identity) {
+            return Ok(Self {
+                _file: None,
+                sets_marker: false,
+            });
+        }
         let path = common_dir.join(LOCK_FILE_NAME);
         let file = File::options()
             .create(true)
@@ -48,7 +66,20 @@ impl RepoLock {
                 failed()
             ),
         }
-        Ok(Self { _file: file })
+        // Set while no other thread runs: rm and switch take the lock before their spinners
+        std::env::set_var(HELD_ENV, &identity);
+        Ok(Self {
+            _file: Some(file),
+            sets_marker: true,
+        })
+    }
+}
+
+impl Drop for RepoLock {
+    fn drop(&mut self) {
+        if self.sets_marker {
+            std::env::remove_var(HELD_ENV);
+        }
     }
 }
 

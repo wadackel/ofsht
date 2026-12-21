@@ -82,6 +82,13 @@ impl Fixture {
         self.git(&self.repo, &full);
         path
     }
+    fn config(&self, extra: &str) {
+        std::fs::write(
+            self.temp.path().join("config/ofsht/config.toml"),
+            format!("[integration.zoxide]\nenabled=false\n{extra}"),
+        )
+        .unwrap();
+    }
     fn ofsht(&self, args: &[&str]) -> Command {
         let mut cmd = self.command(&assert_cmd::cargo::cargo_bin("ofsht"), &self.repo);
         cmd.args(["--color", "never"]).args(args);
@@ -282,4 +289,58 @@ fn rm_dry_run_does_not_wait_for_the_lock() {
     assert!(out.status.success(), "{stderr}");
     assert!(!stderr.contains(WAITING), "{stderr}");
     assert!(stderr.contains("Would remove"), "{stderr}");
+}
+
+fn bin() -> String {
+    let path = assert_cmd::cargo::cargo_bin("ofsht");
+    format!("'{}'", path.display().to_string().replace('\'', "'\\''"))
+}
+
+#[test]
+fn delete_hook_that_runs_ofsht_rm_passes_through_the_lock() {
+    let f = Fixture::new();
+    f.worktree("slot-a", &["-b", "slot-a"]);
+    f.worktree("slot-b", &["-b", "slot-b"]);
+    let hook = format!(
+        "test \"$OFSHT_WORKTREE_NAME\" != slot-a || {} --color never rm slot-b",
+        bin()
+    );
+    f.config(&format!(
+        "[hooks.delete]\nrun=[{}]\n",
+        serde_json::to_string(&hook).unwrap()
+    ));
+
+    let (out, stderr) = Running::spawn(f.ofsht(&["rm", "slot-a"])).finish();
+
+    assert!(out.status.success(), "{stderr}");
+    assert!(!stderr.contains(WAITING), "{stderr}");
+    assert!(stderr.contains("Removed slot-a"), "{stderr}");
+    assert_eq!(f.branches_checked_out("slot-a"), 0);
+    assert_eq!(f.branches_checked_out("slot-b"), 0);
+}
+
+#[test]
+fn post_checkout_hook_that_runs_ofsht_passes_through_the_lock() {
+    let f = Fixture::new();
+    f.worktree("slot-a", &["--detach"]);
+    let slot_b = f.worktree("slot-b", &["-b", "slot-b"]);
+    f.git(&f.repo, &["branch", "feat"]);
+    let hook = f.repo.join(".git/hooks/post-checkout");
+    std::fs::write(
+        &hook,
+        format!(
+            "#!/bin/sh\n[ -d '{}' ] || exit 0\n{} --color never rm slot-b\n",
+            slot_b.display(),
+            bin()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+
+    let (out, stderr) = Running::spawn(f.ofsht(&["switch", "feat", "--in", "slot-a"])).finish();
+
+    assert!(out.status.success(), "{stderr}");
+    assert!(!stderr.contains(WAITING), "{stderr}");
+    assert_eq!(f.branches_checked_out("feat"), 1);
+    assert_eq!(f.branches_checked_out("slot-b"), 0);
 }
