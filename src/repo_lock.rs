@@ -5,6 +5,8 @@ use std::ffi::{OsStr, OsString};
 use std::fs::{File, TryLockError};
 use std::path::Path;
 
+use crate::output::stderrln;
+
 /// File name of the lock, kept in the repository's common Git directory
 pub const LOCK_FILE_NAME: &str = "ofsht.lock";
 
@@ -68,12 +70,12 @@ impl RepoLock {
                         on_drop: MarkerOnDrop::Keep,
                     });
                 }
-                eprintln!("Waiting for another ofsht command to finish in this repository");
+                stderrln!("Waiting for another ofsht command to finish in this repository");
                 file.lock().with_context(failed)?;
             }
             // Some network and FUSE filesystems refuse flock; failing there would stop the
             // commands that take it outright, where they worked before the lock existed
-            Err(TryLockError::Error(error)) => eprintln!(
+            Err(TryLockError::Error(error)) => stderrln!(
                 "Warning: {}: {error}; continuing without the lock",
                 failed()
             ),

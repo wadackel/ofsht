@@ -8,6 +8,7 @@ use super::output::emit_line;
 use super::HookContext;
 use crate::color;
 use crate::integrations::git::RealGitClient;
+use crate::output::stderrln;
 
 /// Result of ensuring a symlink exists at the destination path
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,7 +149,7 @@ pub(super) fn create_symlinks(
 
         if !context.allows_destination(&dst_path, false)? {
             mp.suspend(|| {
-                eprintln!(
+                stderrln!(
                     "{indent}{}",
                     color::warn(
                         color_mode,
@@ -163,7 +164,7 @@ pub(super) fn create_symlinks(
         }
         if RealGitClient::path_is_tracked(worktree_path, rel_path)? {
             mp.suspend(|| {
-                eprintln!(
+                stderrln!(
                     "{indent}Skipped link {}: tracked by the worktree",
                     rel_path.display()
                 );

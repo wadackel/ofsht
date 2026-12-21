@@ -13,6 +13,7 @@ use crate::commands::context::CommandContext;
 use crate::config::HookActions;
 use crate::domain::worktree::{NameResolution, WorktreeEntry, WorktreeList};
 use crate::hooks;
+use crate::output::stderrln;
 use crate::path_utils::canonicalize_allow_missing;
 
 pub struct SyncOptions {
@@ -52,11 +53,11 @@ pub fn cmd_sync(
         link: if do_link { create.link } else { vec![] },
     };
     if actions.run.is_empty() && actions.copy.is_empty() && actions.link.is_empty() {
-        eprintln!("No hook actions configured for hooks.create. Nothing to sync.");
+        stderrln!("No hook actions configured for hooks.create. Nothing to sync.");
         return Ok(());
     }
     if worktrees.is_empty() {
-        eprintln!("No non-main worktrees found. Nothing to sync.");
+        stderrln!("No non-main worktrees found. Nothing to sync.");
         return Ok(());
     }
 
@@ -68,7 +69,7 @@ pub fn cmd_sync(
         let label = list.display_name(entry, root.as_deref());
         if !path.exists() {
             mp.suspend(|| {
-                eprintln!(
+                stderrln!(
                     "{}",
                     color::warn(
                         color_mode,
@@ -92,7 +93,7 @@ pub fn cmd_sync(
             pb.enable_steady_tick(Duration::from_millis(100));
             Some(pb)
         } else {
-            eprintln!("Syncing {label}");
+            stderrln!("Syncing {label}");
             None
         };
         let result = hooks::HookContext::new(path, &ctx.repo_root, root.as_deref(), verbose)
@@ -105,10 +106,10 @@ pub fn cmd_sync(
         }
         match result {
             Ok(()) => mp
-                .suspend(|| eprintln!("{}", color::success(color_mode, format!("Synced {label}")))),
+                .suspend(|| stderrln!("{}", color::success(color_mode, format!("Synced {label}")))),
             Err(error) => {
                 mp.suspend(|| {
-                    eprintln!(
+                    stderrln!(
                         "{}",
                         color::warn(color_mode, format!("Failed {label}: {error:#}"))
                     );

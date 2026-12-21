@@ -17,6 +17,7 @@ use crate::commands::common::get_main_repo_root;
 use crate::config::Config;
 use crate::domain::worktree::worktree_root_from_template;
 use crate::integrations::git::{GitClient, RealGitClient};
+use crate::output::stderrln;
 use crate::repo_lock::RepoLock;
 
 pub struct CommandContext {
@@ -57,7 +58,7 @@ impl CommandContext {
         let config = match Config::load_from_repo_root(&repo_root) {
             Ok(cfg) => cfg,
             Err(e) => {
-                eprintln!(
+                stderrln!(
                     "{}",
                     crate::color::warn(
                         color_mode,

@@ -345,6 +345,8 @@ Uses `anyhow::Result` throughout with `.context()` for error context:
 .with_context(|| format!("Failed to read config file: {}", path.display()))?
 ```
 
+Diagnostics go to stderr through `stderrln!` (`src/output.rs`), which ignores write failures. `eprintln!` panics (exit 101) when stderr is a closed pipe, so `clippy.toml` disallows it, along with `print!` and `println!` (stdout goes through `write_stdout`).
+
 ### Git Integration
 
 All git operations use `std::process::Command` with:

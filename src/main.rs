@@ -17,7 +17,7 @@ mod text_width;
 use anyhow::Result;
 use clap::{CommandFactory, Parser};
 use clap_complete::env::{CompleteEnv, Shells};
-use output::is_broken_stdout;
+use output::{is_broken_stdout, stderrln};
 
 // Use shared CLI definitions from cli module
 use cli::{Cli, Commands};
@@ -29,7 +29,7 @@ fn main() -> std::process::ExitCode {
         Err(error) if is_broken_stdout(&error) => std::process::ExitCode::SUCCESS,
         Err(error) if error.is::<output::ReportedError>() => std::process::ExitCode::FAILURE,
         Err(error) => {
-            eprintln!("Error: {error:?}");
+            stderrln!("Error: {error:?}");
             std::process::ExitCode::FAILURE
         }
     }

@@ -356,6 +356,8 @@ Common allowed lints in code:
 - `#[allow(clippy::literal_string_with_formatting_args)]` for path templates
 - `#[allow(clippy::missing_const_for_fn)]` is fixed by making functions `const`
 
+`clippy.toml` disallows `eprintln!`, `eprint!`, `println!` and `print!`: a closed stderr pipe makes `eprintln!` panic. Write diagnostics with `stderrln!` from `src/output.rs` and stdout with `write_stdout`.
+
 ### Error Handling
 
 Uses `anyhow::Result` throughout with `.context()` for error context:

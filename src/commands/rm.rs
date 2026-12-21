@@ -14,6 +14,7 @@ use crate::hooks;
 use crate::integrations;
 use crate::integrations::fzf::FzfPicker;
 use crate::integrations::git::GitClient;
+use crate::output::stderrln;
 use crate::path_utils::{canonicalize_allow_missing, display_path};
 
 /// How `ofsht rm` treats the branch of a removed worktree
@@ -139,7 +140,7 @@ fn remove_worktree_internal(
         Some(pb)
     } else {
         // non-TTY: the hooks' lines nest under this header, and `Removed` follows only success
-        eprintln!("Removing {label}");
+        stderrln!("Removing {label}");
         None
     };
 
@@ -183,7 +184,7 @@ fn remove_worktree_internal(
         pb.set_style(ProgressStyle::with_template("{msg}").unwrap());
         pb.finish_with_message(removed);
     } else {
-        eprintln!("{removed}");
+        stderrln!("{removed}");
     }
 
     let line = |message: String| hooks::emit_line(mp, is_tty, format!("  {message}"));
@@ -266,33 +267,33 @@ fn print_removal_plan(
     } else {
         " (directory missing; only the registration)"
     };
-    eprintln!("Would remove {}{note}", display_path(worktree_path));
+    stderrln!("Would remove {}{note}", display_path(worktree_path));
     if exists {
         let hooks = &config.hooks.delete;
         for cmd in &hooks.run {
-            eprintln!("  would run hook: {cmd}");
+            stderrln!("  would run hook: {cmd}");
         }
         for pattern in &hooks.copy {
-            eprintln!("  would copy: {pattern}");
+            stderrln!("  would copy: {pattern}");
         }
         for pattern in &hooks.link {
-            eprintln!("  would link: {pattern}");
+            stderrln!("  would link: {pattern}");
         }
     }
     let creation_branch = branch_from_template(&config.worktree.dir, &ctx.repo_root, worktree_path);
     for action in branch_actions(policy, branch_name, creation_branch.as_deref()) {
         match action {
             BranchAction::KeepDefault(branch) => {
-                eprintln!("  would keep branch {branch} (default branch)");
+                stderrln!("  would keep branch {branch} (default branch)");
             }
-            BranchAction::Keep(branch) => eprintln!("  would keep branch {branch}"),
+            BranchAction::Keep(branch) => stderrln!("  would keep branch {branch}"),
             BranchAction::Delete {
                 branch,
                 force: true,
                 ..
-            } => eprintln!("  would delete branch {branch}"),
+            } => stderrln!("  would delete branch {branch}"),
             BranchAction::Delete { branch, .. } => {
-                eprintln!("  would try git branch -d {branch}");
+                stderrln!("  would try git branch -d {branch}");
             }
         }
     }
@@ -546,7 +547,7 @@ pub fn cmd_rm_many(
                     // remove it from non_current_removals and treat it as current
                     if seen_paths.contains(&canonical_path) {
                         non_current_removals.retain(|(path, _, _)| path != &canonical_path);
-                        eprintln!(
+                        stderrln!(
                             "{}",
                             color::warn(
                                 color_mode,
@@ -563,7 +564,7 @@ pub fn cmd_rm_many(
                 } else {
                     // Check for duplicates (non-current targets)
                     if seen_paths.contains(&canonical_path) {
-                        eprintln!(
+                        stderrln!(
                             "{}",
                             color::warn(
                                 color_mode,
@@ -618,7 +619,7 @@ pub fn cmd_rm_many(
         {
             Ok(plan) => Some(plan),
             Err(error) => {
-                eprintln!("Warning: tmux cleanup skipped: {error:#}");
+                stderrln!("Warning: tmux cleanup skipped: {error:#}");
                 None
             }
         }
