@@ -93,8 +93,9 @@ impl CommandContext {
         self.git.list_worktrees(Some(&self.repo_root))
     }
 
-    /// Take the repository lock that `switch` and `rm` hold from their last checks until
-    /// the change those checks guard is done, waiting while another command holds it.
+    /// Take the repository lock that `switch`, `rm`, `add` and `create` hold from their last
+    /// checks until the change those checks guard is done, waiting while another command
+    /// holds it.
     ///
     /// # Errors
     /// Returns an error if the common Git directory cannot be found, the lock file cannot be

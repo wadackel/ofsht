@@ -39,6 +39,8 @@ pub fn cmd_create(
 
     let ctx = CommandContext::new_strict(color_mode)?;
 
+    // Held through `git worktree add`, as in add; taken before the spinner starts its thread
+    let lock = ctx.lock_repository()?;
     let mp = MultiProgress::new();
     let is_tty = color_mode.should_colorize();
 
@@ -75,7 +77,8 @@ pub fn cmd_create(
         detach,
     };
 
-    let result = service.create(&req, |path| {
+    let result = service.create(&req, lock, |path, lock| {
+        drop(lock);
         // non-TTY: print "Created..." header before hooks (matches rm/sync pattern)
         if !is_tty {
             eprintln!(

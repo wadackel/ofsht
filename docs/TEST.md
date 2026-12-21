@@ -413,6 +413,9 @@ member ends on feature and every run prints that member's path (a run that start
 after the checkout finds it without waiting for the lock).
 Run three `ofsht rm` of the same worktree at once: one prints `Removed`, the
 others print `Worktree not found`, and none prints `Kept branch`.
+Run three `ofsht add feature` at once for a new branch: one prints the new path,
+and the others refuse with `Branch feature is already checked out in feature`, after
+`Waiting for another ofsht command` when they had to wait (not a `git branch failed` error).
 `cargo test --test concurrency` holds the lock itself to make the competing change
 at a fixed point.
 
@@ -1104,7 +1107,7 @@ This document verified the following features:
 - ✅ Worktree names (branch, name below worktree.dir, outside directory name, path)
 - ✅ Branch deletion modes for rm (safe default, `--keep-branch`, `--force-branch`)
 - ✅ rm removes the empty parent directories of a nested worktree, never the worktree root
-- ✅ Concurrent switch and rm runs take turns through the repository lock
+- ✅ Concurrent add, create, switch and rm runs take turns through the repository lock
 - ✅ Hook functionality (create, delete)
 - ✅ File copying and symlink creation
 - ✅ Sync command (sync hook operations to existing worktrees)

@@ -214,6 +214,9 @@ ofsht add feature-awesome --tmux      # Creates worktree and opens new tmux wind
 > [!NOTE]
 > A branch started from a remote branch with another name, such as `ofsht add hotfix-123 origin/main`, gets no upstream, so `git push` does not try to push to `main`; publish it with `git push -u origin hotfix-123`. A branch with the same name as its remote branch, such as `ofsht add feature-x origin/feature-x`, tracks it. If you set `branch.autoSetupMerge` yourself, ofsht leaves tracking to that setting.
 
+> [!NOTE]
+> Concurrent `ofsht add` and `ofsht create` runs in one repository take turns with each other and with `rm` and `switch`: each holds a lock in the repository's Git directory from its checks through `git worktree add`, and prints `Waiting for another ofsht command to finish in this repository` while another run holds it. A run that waited checks again, so a parent directory that a concurrent `rm` removed is created again, and, without a start point, a branch another run checked out meanwhile is refused as above. The lock is released before `hooks.create`, zoxide and tmux, so a create hook can run `ofsht` in the same repository. Git's own `post-checkout` hook runs under the lock, and an `ofsht` command it runs passes through it instead of waiting.
+
 #### List Worktrees
 
 ```bash
@@ -338,7 +341,7 @@ ofsht rm --dry-run feature-awesome
 > A branch name with slashes nests the worktree in directories, such as `feature/login` in `../my-project-worktrees/feature/`. After removing such a worktree, `ofsht rm` also removes the parent directories that are left empty, walking up until it meets one that is not empty. It never removes files, the directory that `worktree.dir` places worktrees under, or the parents of a worktree outside it. `--dry-run` leaves them all.
 
 > [!NOTE]
-> Concurrent `ofsht rm` and `ofsht switch` runs in one repository take turns: `rm` holds a lock in the repository's Git directory from reading the worktree list until it has handled the last branch, and prints `Waiting for another ofsht command to finish in this repository` while another run holds it. A worktree that a concurrent run already removed is reported as `Worktree not found`. `--dry-run` does not wait. A delete hook that itself runs `ofsht rm` or `ofsht switch` in the same repository does not wait: commands started under the lock (marked by `OFSHT_REPO_LOCK_HELD` in their environment) pass through it.
+> Concurrent `ofsht rm`, `switch`, `add` and `create` runs in one repository take turns: `rm` holds a lock in the repository's Git directory from reading the worktree list until it has handled the last branch, and prints `Waiting for another ofsht command to finish in this repository` while another run holds it. A worktree that a concurrent run already removed is reported as `Worktree not found`. `--dry-run` does not wait. A delete hook that itself runs `ofsht rm` or `ofsht switch` in the same repository does not wait: commands started under the lock (marked by `OFSHT_REPO_LOCK_HELD` in their environment) pass through it.
 
 > [!NOTE]
 > `ofsht rm` can remove worktrees even if their directories have been manually deleted. Git marks such worktrees as "prunable" (still registered in Git but directory missing), and `ofsht` handles them gracefully by cleaning up the Git registration.
@@ -435,7 +438,7 @@ it, so a run that waited can arrive at a worktree whose create hooks are still
 running. Git's own `post-checkout` hook runs under the lock, and an `ofsht` command it
 runs in the same repository passes through it instead of waiting. Plain
 `git switch` and `git worktree add` take no part in this lock. On a filesystem that
-cannot lock files, `switch` and `rm` warn and continue without it.
+cannot lock files, `switch`, `rm`, `add` and `create` warn and continue without it.
 
 ### Stdin Input
 

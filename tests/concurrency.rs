@@ -1,9 +1,9 @@
 #![cfg(unix)]
 #![allow(deprecated)]
 
-//! `switch` and `rm` hold a repository lock around their checks and the change they guard.
-//! Each test holds that lock itself, makes the competing change while ofsht waits, then
-//! releases it, so the outcome does not depend on timing.
+//! `switch`, `rm`, `add` and `create` hold a repository lock around their checks and the
+//! change they guard. Each test holds that lock itself, makes the competing change while
+//! ofsht waits, then releases it, so the outcome does not depend on timing.
 
 use assert_fs::TempDir;
 use std::fs::File;
@@ -388,4 +388,125 @@ fn marker_of_a_running_holder_passes_through_the_lock() {
     assert!(out.status.success(), "{stderr}");
     assert!(!stderr.contains(WAITING), "{stderr}");
     assert_eq!(f.branches_checked_out("slot-5"), 0);
+}
+
+#[test]
+fn add_creates_nothing_before_it_has_the_lock() {
+    let f = Fixture::new();
+    let sibling = f.worktree("feat/a/b", &["-b", "feat/a/b"]);
+    let parent = sibling.parent().unwrap().to_path_buf();
+
+    let lock = f.hold_lock();
+    let mut run = Running::spawn(f.ofsht(&["add", "feat/a/c"]));
+    run.wait_for_line(WAITING);
+    assert!(!parent.join("c").exists());
+    assert_eq!(f.git(&f.repo, &["branch", "--list", "feat/a/c"]), "");
+    // What a concurrent rm does under the lock: remove the sibling, then its empty parent
+    f.git(&f.repo, &["worktree", "remove", sibling.to_str().unwrap()]);
+    std::fs::remove_dir(&parent).unwrap();
+    drop(lock);
+    let (out, stderr) = run.finish();
+
+    assert!(out.status.success(), "{stderr}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        format!("{}\n", parent.join("c").display())
+    );
+    assert_eq!(f.branches_checked_out("feat/a/c"), 1);
+}
+
+#[test]
+fn add_waiting_for_the_lock_refuses_a_branch_checked_out_meanwhile() {
+    let f = Fixture::new();
+
+    let lock = f.hold_lock();
+    let mut run = Running::spawn(f.ofsht(&["add", "feat"]));
+    run.wait_for_line(WAITING);
+    // Another run creates the branch and its worktree while this one waits
+    f.worktree("other", &["-b", "feat"]);
+    drop(lock);
+    let (out, stderr) = run.finish();
+
+    assert!(!out.status.success());
+    assert!(out.stdout.is_empty());
+    assert!(
+        stderr.contains("Branch feat is already checked out in other"),
+        "{stderr}"
+    );
+    assert_eq!(f.branches_checked_out("feat"), 1);
+}
+
+#[test]
+fn create_creates_nothing_before_it_has_the_lock() {
+    let f = Fixture::new();
+
+    let lock = f.hold_lock();
+    let mut run = Running::spawn(f.ofsht(&["create", "feat"]));
+    run.wait_for_line(WAITING);
+    assert_eq!(f.git(&f.repo, &["branch", "--list", "feat"]), "");
+    drop(lock);
+    let (out, stderr) = run.finish();
+
+    assert!(out.status.success(), "{stderr}");
+    assert_eq!(f.branches_checked_out("feat"), 1);
+}
+
+#[test]
+fn create_hook_that_runs_ofsht_rm_does_not_wait() {
+    for command in ["add", "create"] {
+        create_hook_runs_ofsht_rm_without_waiting(command);
+    }
+}
+
+fn create_hook_runs_ofsht_rm_without_waiting(command: &str) {
+    let f = Fixture::new();
+    f.worktree("slot-b", &["-b", "slot-b"]);
+    f.worktree("slot-c", &["-b", "slot-c"]);
+    // The second hook drops the marker, as a process that does not inherit the environment
+    // would: it waits, and so hangs, if the command still holds the lock while its hooks run
+    let hooks = [
+        format!("{} --color never rm slot-b", bin()),
+        format!(
+            "env -u OFSHT_REPO_LOCK_HELD {} --color never rm slot-c",
+            bin()
+        ),
+    ];
+    f.config(&format!(
+        "[hooks.create]\nrun={}\n",
+        serde_json::to_string(&hooks).unwrap()
+    ));
+
+    let (out, stderr) = Running::spawn(f.ofsht(&["--verbose", command, "feat"])).finish();
+
+    assert!(out.status.success(), "{command}: {stderr}");
+    assert!(!stderr.contains(WAITING), "{command}: {stderr}");
+    assert!(stderr.contains("Removed slot-b"), "{command}: {stderr}");
+    assert!(stderr.contains("Removed slot-c"), "{command}: {stderr}");
+    assert_eq!(f.branches_checked_out("feat"), 1);
+    assert_eq!(f.branches_checked_out("slot-b"), 0);
+    assert_eq!(f.branches_checked_out("slot-c"), 0);
+}
+
+#[test]
+fn post_checkout_hook_under_add_that_runs_ofsht_passes_through_the_lock() {
+    let f = Fixture::new();
+    let slot_b = f.worktree("slot-b", &["-b", "slot-b"]);
+    let hook = f.repo.join(".git/hooks/post-checkout");
+    std::fs::write(
+        &hook,
+        format!(
+            "#!/bin/sh\n[ -d '{}' ] || exit 0\n{} --color never rm slot-b\n",
+            slot_b.display(),
+            bin()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+
+    let (out, stderr) = Running::spawn(f.ofsht(&["add", "feat"])).finish();
+
+    assert!(out.status.success(), "{stderr}");
+    assert!(!stderr.contains(WAITING), "{stderr}");
+    assert_eq!(f.branches_checked_out("feat"), 1);
+    assert_eq!(f.branches_checked_out("slot-b"), 0);
 }
