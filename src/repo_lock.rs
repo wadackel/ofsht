@@ -1,13 +1,15 @@
 //! Repository lock that serializes the commands whose checks guard a change
 
 use anyhow::{Context, Result};
+use std::ffi::{OsStr, OsString};
 use std::fs::{File, TryLockError};
 use std::path::Path;
 
 /// File name of the lock, kept in the repository's common Git directory
 pub const LOCK_FILE_NAME: &str = "ofsht.lock";
 
-/// Environment variable naming the common Git directory whose lock an ancestor process holds
+/// Environment variable naming the process that holds a lock and its common Git directory,
+/// as `<pid>:<dir>`
 pub const HELD_ENV: &str = "OFSHT_REPO_LOCK_HELD";
 
 /// An exclusive advisory lock on `<common git dir>/ofsht.lock`, released when dropped
@@ -22,7 +24,14 @@ pub const HELD_ENV: &str = "OFSHT_REPO_LOCK_HELD";
 #[must_use = "the lock is released when it is dropped"]
 pub struct RepoLock {
     _file: Option<File>,
-    sets_marker: bool,
+    on_drop: MarkerOnDrop,
+}
+
+/// What dropping a guard does to [`HELD_ENV`]: put back what was there before it set its own
+enum MarkerOnDrop {
+    Keep,
+    Remove,
+    Restore(OsString),
 }
 
 impl RepoLock {
@@ -37,14 +46,6 @@ impl RepoLock {
         let identity = common_dir
             .canonicalize()
             .unwrap_or_else(|_| common_dir.to_path_buf());
-        // A hook started under the lock runs while its parent waits for it to exit, so
-        // waiting for the parent's lock would never end
-        if std::env::var_os(HELD_ENV).is_some_and(|held| Path::new(&held) == identity) {
-            return Ok(Self {
-                _file: None,
-                sets_marker: false,
-            });
-        }
         let path = common_dir.join(LOCK_FILE_NAME);
         let file = File::options()
             .create(true)
@@ -56,6 +57,17 @@ impl RepoLock {
         match file.try_lock() {
             Ok(()) => {}
             Err(TryLockError::WouldBlock) => {
+                // A hook started under the lock runs while its holder waits for it to exit,
+                // so waiting would never end. A marker inherited by a process that outlived
+                // its holder names a process that is gone, and that run waits like any other.
+                if std::env::var_os(HELD_ENV)
+                    .is_some_and(|held| held_by_live_process(&held, &identity))
+                {
+                    return Ok(Self {
+                        _file: None,
+                        on_drop: MarkerOnDrop::Keep,
+                    });
+                }
                 eprintln!("Waiting for another ofsht command to finish in this repository");
                 file.lock().with_context(failed)?;
             }
@@ -66,21 +78,56 @@ impl RepoLock {
                 failed()
             ),
         }
+        let on_drop =
+            std::env::var_os(HELD_ENV).map_or(MarkerOnDrop::Remove, MarkerOnDrop::Restore);
+        let mut marker = OsString::from(format!("{}:", std::process::id()));
+        marker.push(identity.as_os_str());
         // Set while no other thread runs: rm and switch take the lock before their spinners
-        std::env::set_var(HELD_ENV, &identity);
+        std::env::set_var(HELD_ENV, marker);
         Ok(Self {
             _file: Some(file),
-            sets_marker: true,
+            on_drop,
         })
     }
 }
 
 impl Drop for RepoLock {
     fn drop(&mut self) {
-        if self.sets_marker {
-            std::env::remove_var(HELD_ENV);
+        match std::mem::replace(&mut self.on_drop, MarkerOnDrop::Keep) {
+            MarkerOnDrop::Keep => {}
+            MarkerOnDrop::Remove => std::env::remove_var(HELD_ENV),
+            MarkerOnDrop::Restore(previous) => std::env::set_var(HELD_ENV, previous),
         }
     }
+}
+
+/// Whether `marker` (`<pid>:<common git dir>`) names `identity` and a process still running
+fn held_by_live_process(marker: &OsStr, identity: &Path) -> bool {
+    let marker = marker.to_string_lossy();
+    let Some((pid, dir)) = marker.split_once(':') else {
+        return false;
+    };
+    dir == identity.to_string_lossy() && pid.parse::<u32>().is_ok_and(is_running)
+}
+
+#[cfg(unix)]
+fn is_running(pid: u32) -> bool {
+    // The shell's kill: a standalone kill binary is missing from some minimal systems.
+    // A process of another user refuses the signal but is still running.
+    const PROBE: &str = r#"err=$(kill -0 "$1" 2>&1) || case $err in *ermit*) ;; *) exit 1 ;; esac"#;
+    pid > 0
+        && std::process::Command::new("sh")
+            .args(["-c", PROBE, "sh", &pid.to_string()])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+}
+
+#[cfg(not(unix))]
+const fn is_running(_pid: u32) -> bool {
+    true
 }
 
 #[cfg(test)]

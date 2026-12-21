@@ -344,3 +344,48 @@ fn post_checkout_hook_that_runs_ofsht_passes_through_the_lock() {
     assert_eq!(f.branches_checked_out("feat"), 1);
     assert_eq!(f.branches_checked_out("slot-b"), 0);
 }
+
+#[test]
+fn marker_of_a_finished_holder_does_not_pass_through_the_lock() {
+    let f = Fixture::new();
+    f.worktree("slot-5", &["-b", "slot-5"]);
+    // A process that inherited the marker and outlived the run that set it
+    let mut gone = Command::new("true").spawn().unwrap();
+    let pid = gone.id();
+    gone.wait().unwrap();
+    let common = f.repo.join(".git").canonicalize().unwrap();
+    let mut cmd = f.ofsht(&["rm", "slot-5"]);
+    cmd.env(
+        "OFSHT_REPO_LOCK_HELD",
+        format!("{pid}:{}", common.display()),
+    );
+
+    let lock = f.hold_lock();
+    let mut run = Running::spawn(cmd);
+    run.wait_for_line(WAITING);
+    drop(lock);
+    let (out, stderr) = run.finish();
+
+    assert!(out.status.success(), "{stderr}");
+    assert_eq!(f.branches_checked_out("slot-5"), 0);
+}
+
+#[test]
+fn marker_of_a_running_holder_passes_through_the_lock() {
+    let f = Fixture::new();
+    f.worktree("slot-5", &["-b", "slot-5"]);
+    let common = f.repo.join(".git").canonicalize().unwrap();
+    let mut cmd = f.ofsht(&["rm", "slot-5"]);
+    // This test holds the lock, as the run that started a hook would
+    cmd.env(
+        "OFSHT_REPO_LOCK_HELD",
+        format!("{}:{}", std::process::id(), common.display()),
+    );
+
+    let _lock = f.hold_lock();
+    let (out, stderr) = Running::spawn(cmd).finish();
+
+    assert!(out.status.success(), "{stderr}");
+    assert!(!stderr.contains(WAITING), "{stderr}");
+    assert_eq!(f.branches_checked_out("slot-5"), 0);
+}

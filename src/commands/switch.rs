@@ -79,6 +79,17 @@ pub fn cmd_switch(
     if let Some(path) = existing_checkout(&ctx, &load_for_branch_lookup(&ctx)?, &target.branch)? {
         return print_path(&path);
     }
+    if let Source::Pull { number, info } = &target.source {
+        // A fork PR's branch name depends on which local branches the PR owns, and another
+        // run may have created one since the name was chosen
+        let branch = pr::branch_name(&ctx.git, info, *number, &ctx.repo_root)?;
+        if branch != target.branch {
+            if let Some(path) = existing_checkout(&ctx, &load_for_branch_lookup(&ctx)?, &branch)? {
+                return print_path(&path);
+            }
+            bail!("Pull request branch identity changed; retry{retained}");
+        }
+    }
     revalidate(&ctx, &snapshot).with_context(|| {
         format!("Could not revalidate the worktree after branch preparation{retained}")
     })?;
@@ -104,8 +115,10 @@ pub fn cmd_switch(
             ))
         });
     }
+    // Under the lock: the PR association decides the branch name a concurrent run picks
+    resolved.record_provenance(&ctx.git, &ctx.repo_root, path)?;
     drop(lock);
-    finish_setup(&ctx, path, &resolved, verbose)?;
+    finish_setup(&ctx, path, verbose)?;
     print_path(&snapshot.entry.path)
 }
 
@@ -193,13 +206,7 @@ fn checked_out_at<'a>(
     Ok(matching(&|name| name.to_lowercase() == folded))
 }
 
-fn finish_setup(
-    ctx: &CommandContext,
-    path: &Path,
-    resolved: &ResolvedBranch,
-    verbose: bool,
-) -> Result<()> {
-    resolved.record_provenance(&ctx.git, &ctx.repo_root, path)?;
+fn finish_setup(ctx: &CommandContext, path: &Path, verbose: bool) -> Result<()> {
     let actions = &ctx.config.hooks.create;
     if !actions.run.is_empty() || !actions.copy.is_empty() || !actions.link.is_empty() {
         let mut context = HookContext::new(

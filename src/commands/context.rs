@@ -97,7 +97,8 @@ impl CommandContext {
     /// the change those checks guard is done, waiting while another command holds it.
     ///
     /// # Errors
-    /// Returns an error if the common Git directory cannot be found or locked.
+    /// Returns an error if the common Git directory cannot be found, the lock file cannot be
+    /// opened, or waiting for the lock fails.
     pub fn lock_repository(&self) -> Result<RepoLock> {
         let common = RealGitClient::common_git_dir(&self.repo_root)?;
         RepoLock::acquire(&self.repo_root.join(common))
