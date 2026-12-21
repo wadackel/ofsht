@@ -465,8 +465,6 @@ pub fn cmd_rm_many(
     // Resolve repo_root, config, and git client once for the whole removal flow.
     let ctx = CommandContext::new_strict(color_mode)?;
 
-    // Get worktree list once for all targets
-    let list_stdout = ctx.worktree_list_stdout()?;
     let root = ctx.worktree_root();
     let current = current_worktree_toplevel();
     let policy = RemovalPolicy {
@@ -492,6 +490,7 @@ pub fn cmd_rm_many(
             }
 
             // Build items for fzf
+            let list_stdout = ctx.worktree_list_stdout()?;
             let items = integrations::fzf::build_worktree_items(&list_stdout, root.as_deref());
 
             if items.is_empty() {
@@ -519,6 +518,16 @@ pub fn cmd_rm_many(
     } else {
         targets.to_vec()
     };
+
+    // Held from reading the worktree list until the last branch is handled, so a concurrent
+    // rm finds a removed worktree gone instead of removing it again. The picker above runs
+    // without it; a dry run changes nothing and does not wait.
+    let _lock = if dry_run {
+        None
+    } else {
+        Some(ctx.lock_repository()?)
+    };
+    let list_stdout = ctx.worktree_list_stdout()?;
 
     let mp = MultiProgress::new();
 

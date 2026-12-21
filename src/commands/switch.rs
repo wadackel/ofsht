@@ -48,31 +48,9 @@ pub fn cmd_switch(
     };
     let ctx = CommandContext::new_strict(color)?;
     let target = discover(&ctx, &input)?;
-    let mut list = load(&ctx)?;
-    // Only a detached worktree can answer to a branch it is rebasing or bisecting
-    worktree_state::inspect_where(&mut list, &ctx.repo_root, StatusMode::Skip, |entry| {
-        entry.branch.is_none()
-    });
-    let existing = checked_out_at(&ctx, &list, &target.branch)?;
-    match existing.as_slice() {
-        [entry] => {
-            verify_identity(
-                &ctx,
-                entry,
-                list.main().is_some_and(|main| main.path == entry.path),
-            )?;
-            return print_path(&entry.path);
-        }
-        [] => {}
-        _ => bail!(
-            "Branch '{}' is present in multiple worktrees: {}",
-            target.branch,
-            existing
-                .iter()
-                .map(|entry| entry.path.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
+    let mut list = load_for_branch_lookup(&ctx)?;
+    if let Some(path) = existing_checkout(&ctx, &list, &target.branch)? {
+        return print_path(&path);
     }
     let caller_head = if matches!(target.source, Source::Issue) {
         Some(
@@ -95,6 +73,23 @@ pub fn cmd_switch(
     };
     let resolved = materialize(&ctx, &target, caller_head.as_deref())
         .with_context(|| format!("Branch preparation failed{retained}"))?;
+    // The checks above ran without the lock, so the picker and a PR fetch never hold it; the
+    // ones that decide the checkout run again under it, against what other commands changed
+    let lock = ctx.lock_repository()?;
+    if let Some(path) = existing_checkout(&ctx, &load_for_branch_lookup(&ctx)?, &target.branch)? {
+        return print_path(&path);
+    }
+    if let Source::Pull { number, info } = &target.source {
+        // A fork PR's branch name depends on which local branches the PR owns, and another
+        // run may have created one since the name was chosen
+        let branch = pr::branch_name(&ctx.git, info, *number, &ctx.repo_root)?;
+        if branch != target.branch {
+            if let Some(path) = existing_checkout(&ctx, &load_for_branch_lookup(&ctx)?, &branch)? {
+                return print_path(&path);
+            }
+            bail!("Pull request branch identity changed; retry{retained}");
+        }
+    }
     revalidate(&ctx, &snapshot).with_context(|| {
         format!("Could not revalidate the worktree after branch preparation{retained}")
     })?;
@@ -120,8 +115,51 @@ pub fn cmd_switch(
             ))
         });
     }
-    finish_setup(&ctx, path, &resolved, verbose)?;
+    // Under the lock: the PR association decides the branch name a concurrent run picks
+    resolved.record_provenance(&ctx.git, &ctx.repo_root, path)?;
+    drop(lock);
+    finish_setup(&ctx, path, verbose)?;
     print_path(&snapshot.entry.path)
+}
+
+/// The worktree list with the state that `existing_checkout` reads
+fn load_for_branch_lookup(ctx: &CommandContext) -> Result<WorktreeList> {
+    let mut list = load(ctx)?;
+    // Only a detached worktree can answer to a branch it is rebasing or bisecting
+    worktree_state::inspect_where(&mut list, &ctx.repo_root, StatusMode::Skip, |entry| {
+        entry.branch.is_none()
+    });
+    Ok(list)
+}
+
+/// The path of the one worktree that already has `branch`, where `switch` navigates instead
+/// of switching another worktree
+fn existing_checkout(
+    ctx: &CommandContext,
+    list: &WorktreeList,
+    branch: &str,
+) -> Result<Option<String>> {
+    let existing = checked_out_at(ctx, list, branch)?;
+    match existing.as_slice() {
+        [entry] => {
+            verify_identity(
+                ctx,
+                entry,
+                list.main().is_some_and(|main| main.path == entry.path),
+            )?;
+            Ok(Some(entry.path.clone()))
+        }
+        [] => Ok(None),
+        _ => bail!(
+            "Branch '{}' is present in multiple worktrees: {}",
+            branch,
+            existing
+                .iter()
+                .map(|entry| entry.path.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
 }
 
 /// The worktrees that have `branch` checked out. Git treats a name typed in another case as
@@ -168,13 +206,7 @@ fn checked_out_at<'a>(
     Ok(matching(&|name| name.to_lowercase() == folded))
 }
 
-fn finish_setup(
-    ctx: &CommandContext,
-    path: &Path,
-    resolved: &ResolvedBranch,
-    verbose: bool,
-) -> Result<()> {
-    resolved.record_provenance(&ctx.git, &ctx.repo_root, path)?;
+fn finish_setup(ctx: &CommandContext, path: &Path, verbose: bool) -> Result<()> {
     let actions = &ctx.config.hooks.create;
     if !actions.run.is_empty() || !actions.copy.is_empty() || !actions.link.is_empty() {
         let mut context = HookContext::new(

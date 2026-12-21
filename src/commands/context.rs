@@ -17,6 +17,7 @@ use crate::commands::common::get_main_repo_root;
 use crate::config::Config;
 use crate::domain::worktree::worktree_root_from_template;
 use crate::integrations::git::{GitClient, RealGitClient};
+use crate::repo_lock::RepoLock;
 
 pub struct CommandContext {
     pub repo_root: PathBuf,
@@ -90,5 +91,16 @@ impl CommandContext {
     /// Returns an error if the underlying `git worktree list` invocation fails.
     pub fn worktree_list_stdout(&self) -> Result<String> {
         self.git.list_worktrees(Some(&self.repo_root))
+    }
+
+    /// Take the repository lock that `switch` and `rm` hold from their last checks until
+    /// the change those checks guard is done, waiting while another command holds it.
+    ///
+    /// # Errors
+    /// Returns an error if the common Git directory cannot be found, the lock file cannot be
+    /// opened, or waiting for the lock fails.
+    pub fn lock_repository(&self) -> Result<RepoLock> {
+        let common = RealGitClient::common_git_dir(&self.repo_root)?;
+        RepoLock::acquire(&self.repo_root.join(common))
     }
 }

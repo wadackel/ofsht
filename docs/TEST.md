@@ -407,6 +407,15 @@ report that the worktree is unchanged; a failing `post-checkout`
 hook reports that the checkout did not complete. With `core.ignorecase=true`,
 `switch SLOT-3 --in <other>` navigates to the worktree that has `slot-3`.
 
+Run four `ofsht switch feature --in slot-N` at once on clean detached members
+(`for i in 1 2 3 4; do ofsht switch feature --in slot-$i & done; wait`): exactly one
+member ends on feature and every run prints that member's path (a run that starts
+after the checkout finds it without waiting for the lock).
+Run three `ofsht rm` of the same worktree at once: one prints `Removed`, the
+others print `Worktree not found`, and none prints `Kept branch`.
+`cargo test --test concurrency` holds the lock itself to make the competing change
+at a fixed point.
+
 `cargo test --test pool_switch` exercises local/remote branches, GitHub PR/issue
 shims, fork provenance, caller-based issue commits, hook preservation/failure, and
 PR materialization followed by checkout refusal. Later failures retain fetched or
@@ -1095,6 +1104,7 @@ This document verified the following features:
 - ✅ Worktree names (branch, name below worktree.dir, outside directory name, path)
 - ✅ Branch deletion modes for rm (safe default, `--keep-branch`, `--force-branch`)
 - ✅ rm removes the empty parent directories of a nested worktree, never the worktree root
+- ✅ Concurrent switch and rm runs take turns through the repository lock
 - ✅ Hook functionality (create, delete)
 - ✅ File copying and symlink creation
 - ✅ Sync command (sync hook operations to existing worktrees)

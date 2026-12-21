@@ -8,6 +8,7 @@ mod hooks;
 mod integrations;
 mod output;
 mod path_utils;
+mod repo_lock;
 mod service;
 mod shell_completion;
 mod stdin;
