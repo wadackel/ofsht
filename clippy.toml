@@ -1,0 +1,6 @@
+disallowed-macros = [
+    { path = "std::eprintln", reason = "it panics when stderr is a closed pipe; use crate::output::stderrln!" },
+    { path = "std::eprint", reason = "it panics when stderr is a closed pipe; use crate::output::stderrln!" },
+    { path = "std::println", reason = "stdout goes through crate::output::write_stdout so a closed pipe ends the command quietly" },
+    { path = "std::print", reason = "stdout goes through crate::output::write_stdout so a closed pipe ends the command quietly" },
+]

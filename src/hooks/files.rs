@@ -12,6 +12,7 @@ use walkdir::WalkDir;
 use super::output::emit_line;
 use super::{FilePolicy, HookContext};
 use crate::color;
+use crate::output::stderrln;
 use crate::path_utils::canonicalize_allow_missing;
 
 #[derive(Default)]
@@ -199,7 +200,7 @@ pub(super) fn copy_files(
         let skipped = |path: &Path, reason: &str| {
             let relative = path.strip_prefix(dest_path).unwrap_or(path);
             mp.suspend(|| {
-                eprintln!(
+                stderrln!(
                     "{indent}{}",
                     color::warn(
                         color_mode,

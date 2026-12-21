@@ -2,6 +2,8 @@
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
 use std::time::Duration;
 
+use crate::output::stderrln;
+
 /// Emit a static line into a `MultiProgress`, preserving bar ordering in TTY mode.
 ///
 /// In TTY mode, creates a bar that immediately finishes with the message,
@@ -16,7 +18,7 @@ pub fn emit_line(mp: &MultiProgress, is_tty: bool, msg: String) {
         bar.set_style(ProgressStyle::with_template("{msg}").unwrap());
         bar.finish_with_message(msg);
     } else {
-        eprintln!("{msg}");
+        stderrln!("{msg}");
     }
 }
 

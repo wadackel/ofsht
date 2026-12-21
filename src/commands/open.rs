@@ -9,6 +9,7 @@ use crate::config::OpenMode;
 use crate::domain::worktree::WorktreeList;
 use crate::integrations::git::{GitClient, RealGitClient};
 use crate::integrations::tmux::{owning_worktree, Session, TmuxLauncher};
+use crate::output::stderrln;
 use crate::path_utils::canonicalize_allow_missing;
 
 /// Worktree entry for the open command
@@ -111,7 +112,7 @@ pub fn cmd_open(pane: bool, window: bool, color_mode: color::ColorMode) -> Resul
         .as_ref()
         .map_or(String::new(), |name| format!(" (skipped current: {name})"));
 
-    eprintln!(
+    stderrln!(
         "{}",
         color::info(
             color_mode,
@@ -155,7 +156,7 @@ fn open_as_panes(
     });
     if report.opened > 0 {
         if let Err(error) = launcher.select_tiled_layout() {
-            eprintln!(
+            stderrln!(
                 "{}",
                 color::warn(
                     color_mode,
@@ -178,14 +179,14 @@ fn open_each(
         match create(wt) {
             Ok(()) => {
                 report.opened += 1;
-                eprintln!(
+                stderrln!(
                     "{}",
                     color::info(color_mode, format!("  + {label}: {}", wt.name))
                 );
             }
             Err(error) => {
                 report.failed += 1;
-                eprintln!(
+                stderrln!(
                     "{}",
                     color::warn(
                         color_mode,

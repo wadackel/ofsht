@@ -2,6 +2,7 @@ use anyhow::Result;
 use std::path::{Path, PathBuf};
 
 use super::session::{self, owning_worktree, Pane, Session};
+use crate::output::stderrln;
 use crate::path_utils::canonicalize_allow_missing;
 
 struct Candidate {
@@ -58,7 +59,7 @@ impl CleanupPlan {
 
     pub fn print_dry_run(&self) {
         for candidate in &self.candidates {
-            eprintln!(
+            stderrln!(
                 "Would close tmux window {} in {} after removing {}",
                 candidate.pane.window,
                 self.session.id,
@@ -73,7 +74,7 @@ impl CleanupPlan {
                 continue;
             }
             if let Err(error) = self.close_if_eligible(candidate) {
-                eprintln!(
+                stderrln!(
                     "Warning: tmux cleanup skipped for {}: {error:#}",
                     candidate.pane.window
                 );

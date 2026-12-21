@@ -11,6 +11,7 @@ use crate::commands::list_display::format_worktree_table;
 use crate::domain::worktree::{WorktreeEntry, WorktreeList};
 use crate::integrations::git::worktree_state::StatusMode;
 use crate::integrations::git::{worktree_state, GitClient, RealGitClient};
+use crate::output::stderrln;
 use crate::path_utils::normalize_absolute_path;
 
 /// List worktrees as a table, plain names, or a JSON array.
@@ -82,7 +83,7 @@ pub fn cmd_list(
         );
         for line in lines {
             if interactive {
-                eprintln!("{line}");
+                stderrln!("{line}");
             } else {
                 crate::output::write_stdout(format_args!("{line}\n"))?;
             }

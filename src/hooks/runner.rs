@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use super::output::{emit_line, format_duration};
 use super::HookContext;
 use crate::color;
+use crate::output::stderrln;
 
 /// Number of trailing output lines to keep for failure diagnostics
 const FAILURE_TAIL_LINES: usize = 10;
@@ -101,7 +102,7 @@ pub(super) fn execute_command(
             pb.finish_with_message(msg);
         } else {
             // non-TTY: print directly
-            eprintln!("{msg}");
+            stderrln!("{msg}");
         }
     } else {
         // Clear spinner on failure
@@ -141,8 +142,8 @@ fn read_output(
         }
         let bytes = &buffer[..count];
         if verbose {
-            mp.suspend(|| std::io::stderr().lock().write_all(bytes))
-                .context("Failed to write verbose hook output")?;
+            // A closed stderr must not stop the read: the hook would then die of SIGPIPE.
+            let _ = mp.suspend(|| std::io::stderr().lock().write_all(bytes));
         }
         for &byte in bytes {
             if byte == b'\n' {

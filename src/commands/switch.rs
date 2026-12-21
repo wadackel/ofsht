@@ -15,6 +15,7 @@ use crate::integrations::gh::{self, GhClient, PrInfo};
 use crate::integrations::git::worktree_state::StatusMode;
 use crate::integrations::git::{worktree_state, GitClient, RealGitClient};
 use crate::integrations::zoxide::{self, ZoxideClient};
+use crate::output::stderrln;
 use crate::service::check_branch_name;
 
 enum Source {
@@ -259,7 +260,7 @@ fn discover(ctx: &CommandContext, input: &str) -> Result<Target> {
             }
         }
         gh::BranchInput::Github(_) => {
-            eprintln!(
+            stderrln!(
                 "GitHub integration is disabled. Treating '{input}' as a literal branch name."
             );
             Target {
@@ -561,7 +562,7 @@ fn checkout(
             String::from_utf8_lossy(&output.stdout)
         );
     }
-    eprintln!("Switched {} to {}", path.display(), target.branch);
+    stderrln!("Switched {} to {}", path.display(), target.branch);
     Ok(())
 }
 

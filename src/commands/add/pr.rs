@@ -5,6 +5,7 @@ use crate::color::{self, ColorMode};
 use crate::domain::worktree::WorktreeList;
 use crate::integrations::gh::PrInfo;
 use crate::integrations::git::GitClient;
+use crate::output::stderrln;
 
 #[derive(Debug)]
 pub struct ResolvedBranch {
@@ -76,7 +77,7 @@ pub fn process_pr(
         .rev_parse(&["rev-parse", "--verify", "FETCH_HEAD"], Some(repo))?
         .trim()
         .to_string();
-    eprintln!(
+    stderrln!(
         "{}",
         color::success(
             color_mode,
@@ -160,7 +161,7 @@ fn update_unused_branch(
     let range = format!("{fetched}..{}", local.trim());
     let local_only = git.run(&["rev-list", "--count", &range], Some(repo))?;
     if local_only.trim() != "0" {
-        eprintln!(
+        stderrln!(
             "{}",
             color::warn(
                 color_mode,
@@ -178,7 +179,7 @@ fn update_unused_branch(
         .iter()
         .any(|entry| entry.branch.as_deref() == Some(branch))
     {
-        eprintln!("{}", color::warn(color_mode, format!(
+        stderrln!("{}", color::warn(color_mode, format!(
             "Local branch '{branch}' is behind the pull request; its checked-out worktree was not changed"
         )));
         return Ok(());
@@ -189,7 +190,7 @@ fn update_unused_branch(
         Some(repo),
     )
     .with_context(|| format!("Could not fast-forward '{branch}'; its worktree was not created"))?;
-    eprintln!(
+    stderrln!(
         "{}",
         color::success(color_mode, format!("Fast-forwarded {branch}"))
     );

@@ -10,6 +10,7 @@ use crate::commands::context::CommandContext;
 use crate::hooks;
 use crate::integrations::git::RealGitClient;
 use crate::integrations::zoxide::{is_zoxide_available, RealZoxideClient};
+use crate::output::stderrln;
 use crate::path_utils::display_path;
 use crate::service::{CreateWorktreeRequest, WorktreeService};
 
@@ -81,7 +82,7 @@ pub fn cmd_create(
         drop(lock);
         // non-TTY: print "Created..." header before hooks (matches rm/sync pattern)
         if !is_tty {
-            eprintln!(
+            stderrln!(
                 "{}",
                 color::success(
                     color_mode,

@@ -7,6 +7,7 @@ use crate::commands::common::get_main_repo_root;
 use crate::config;
 use crate::config::template_generator::TemplateContext;
 use crate::integrations::git::{GitClient, RealGitClient};
+use crate::output::stderrln;
 use crate::path_utils::display_path;
 
 /// Write config file if it doesn't exist (or force overwrite)
@@ -19,14 +20,14 @@ fn write_config_if_needed(
 ) -> Result<()> {
     // Check if already exists
     if path.exists() && !force {
-        eprintln!(
+        stderrln!(
             "{}",
             color::warn(
                 color_mode,
                 format!("{label} config already exists: {}", display_path(path))
             )
         );
-        eprintln!("Use --force to overwrite");
+        stderrln!("Use --force to overwrite");
         return Ok(());
     }
 
@@ -40,7 +41,7 @@ fn write_config_if_needed(
     std::fs::write(path, template)
         .with_context(|| format!("Failed to write config file: {}", path.display()))?;
 
-    eprintln!(
+    stderrln!(
         "{}",
         color::success(
             color_mode,

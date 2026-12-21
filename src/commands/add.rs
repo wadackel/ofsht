@@ -13,6 +13,7 @@ use crate::integrations;
 use crate::integrations::git::RealGitClient;
 use crate::integrations::tmux::TmuxLauncher;
 use crate::integrations::zoxide::{is_zoxide_available, RealZoxideClient};
+use crate::output::stderrln;
 use crate::path_utils::normalize_absolute_path;
 use crate::service::{CreateWorktreeRequest, WorktreeService};
 
@@ -56,7 +57,7 @@ fn resolve_github_ref(
         Err(_pr_err) => match gh_client.issue_info(number) {
             Ok(issue) => {
                 let branch_name = integrations::gh::build_issue_branch(number);
-                eprintln!(
+                stderrln!(
                     "{}",
                     color::success(
                         color_mode,
@@ -148,7 +149,7 @@ pub fn cmd_new(
         }
         integrations::gh::BranchInput::Github(number) => {
             // GitHub integration is disabled
-            eprintln!(
+            stderrln!(
                 "{}",
                 color::warn(
                     color_mode,
@@ -233,7 +234,7 @@ pub fn cmd_new(
         drop(lock);
         // non-TTY: print header before hooks (rm/sync pattern)
         if !is_tty {
-            eprintln!("{}", color::success(color_mode, format!("Added {branch}")));
+            stderrln!("{}", color::success(color_mode, format!("Added {branch}")));
         }
 
         if !hook_actions.run.is_empty()
@@ -280,7 +281,7 @@ pub fn cmd_new(
             config::OpenMode::Window => launcher.create_window(&worktree_path, branch),
         };
         if let Err(e) = result {
-            eprintln!("Warning: tmux creation failed: {e}");
+            stderrln!("Warning: tmux creation failed: {e}");
         }
         // Don't print path to stdout when using tmux
         // (prevents shell integration from cd'ing in the calling shell)
