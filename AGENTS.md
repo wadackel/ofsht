@@ -121,7 +121,7 @@ src/
 │   └── worktree_state.rs # Observed operation and availability state
 ├── hooks.rs          # Hook execution engine (run/copy/link)
 ├── stdin.rs          # Stdin input helpers (TTY-aware) for piped argument resolution
-├── repo_lock.rs      # Repository lock (<common git dir>/ofsht.lock) serializing switch and rm
+├── repo_lock.rs      # Repository lock (<common git dir>/ofsht.lock) serializing add, create, switch and rm
 ├── integrations/     # External tool integrations
 │   ├── fzf/          # Interactive selection
 │   ├── gh/           # GitHub CLI integration
@@ -231,11 +231,11 @@ All commands in `src/commands/` modules follow a consistent pattern:
 5. Execute side effects (hooks, zoxide, tmux)
 
 **Command Modules** (in `src/commands/`):
-- **add.rs** (`cmd_new`): GitHub integration (PR/issue detection) → worktree creation → hooks → zoxide → optional tmux window/pane
+- **add.rs** (`cmd_new`): GitHub integration (PR/issue detection) → repository lock → checks, branch and worktree creation (failed-add branch cleanup) → fork PR provenance → lock released → hooks → zoxide → optional tmux window/pane
 - **cd.rs** (`cmd_goto`): Parse worktree list → optional fzf selection → resolve name → print path for shell integration
 - **common.rs**: Shared utilities (`get_main_repo_root`, `parse_all_worktrees`, `resolve_worktree_target`, etc.)
 - **completion.rs** (`cmd_completion`): Print shell-specific completion setup instructions
-- **create.rs** (`cmd_create`): Simple worktree creation without GitHub/tmux (deprecated command)
+- **create.rs** (`cmd_create`): Simple worktree creation without GitHub/tmux (deprecated command); holds the repository lock through `git worktree add` as `add` does
 - **init.rs** (`cmd_init`): Generate global/local config templates
 - **list.rs** (`cmd_list`): Format and display worktree list (interactive vs pipe mode)
 - **open.rs** (`cmd_open`): Open all worktrees in tmux windows or panes, skipping current worktree

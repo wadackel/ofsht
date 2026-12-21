@@ -189,6 +189,10 @@ pub fn cmd_new(
         launcher.detect()?;
     }
 
+    // From the checks through `git worktree add`, so that a concurrent rm cannot remove the
+    // parent directory being created, nor another add delete the branch this one checked.
+    // Taken before the spinner starts its thread, as the lock sets an environment variable.
+    let lock = ctx.lock_repository()?;
     let mp = MultiProgress::new();
     let is_tty = color_mode.should_colorize();
 
@@ -223,8 +227,10 @@ pub fn cmd_new(
         detach,
     };
 
-    let result = service.create(&req, |path| {
+    let result = service.create(&req, lock, |path, lock| {
+        // Under the lock: the PR association decides the branch name a concurrent run picks
         resolved.record_provenance(&ctx.git, &ctx.repo_root, path)?;
+        drop(lock);
         // non-TTY: print header before hooks (rm/sync pattern)
         if !is_tty {
             eprintln!("{}", color::success(color_mode, format!("Added {branch}")));

@@ -56,12 +56,21 @@ where
     /// `git worktree add`, invoke `on_after_git` (typically to execute
     /// user hooks), then register with zoxide when enabled.
     ///
+    /// `lock` (the repository lock) is held through the checks, the branch, `git worktree add`
+    /// and the removal of a branch it failed to use, then handed to `on_after_git`, which
+    /// releases it before anything that can run long, such as hooks.
+    ///
     /// Returns the worktree path the service computed (the same value
     /// passed to `on_after_git`). No canonicalization is performed; the
     /// caller is responsible for normalization at any output boundary.
-    pub fn create<F>(&self, req: &CreateWorktreeRequest<'_>, on_after_git: F) -> Result<PathBuf>
+    pub fn create<L, F>(
+        &self,
+        req: &CreateWorktreeRequest<'_>,
+        lock: L,
+        on_after_git: F,
+    ) -> Result<PathBuf>
     where
-        F: FnOnce(&Path) -> Result<()>,
+        F: FnOnce(&Path, L) -> Result<()>,
     {
         let worktree_path = expand_worktree_path(req.path_template, req.repo_root, req.branch)
             .context(
@@ -141,7 +150,7 @@ where
             )?;
         }
 
-        on_after_git(&worktree_path)?;
+        on_after_git(&worktree_path, lock)?;
 
         if req.zoxide_enabled {
             self.zoxide_client.add(&worktree_path)?;
@@ -380,7 +389,7 @@ mod tests {
         let repo_root = PathBuf::from("/test/repo");
         let req = make_req("feature", &repo_root, "../{repo}-worktrees/{branch}", true);
 
-        let result = service.create(&req, |_| Ok(()));
+        let result = service.create(&req, (), |_, ()| Ok(()));
 
         assert!(result.is_ok());
         assert_eq!(
@@ -403,7 +412,7 @@ mod tests {
             detach: false,
         };
 
-        let result = service.create(&req, |_| Ok(()));
+        let result = service.create(&req, (), |_, ()| Ok(()));
 
         assert!(result.is_ok());
     }
@@ -421,7 +430,7 @@ mod tests {
         let repo_root = PathBuf::from("/test/repo");
         let req = make_req("feature", &repo_root, "../{repo}-worktrees/{branch}", true);
 
-        let result = service.create(&req, |_| {
+        let result = service.create(&req, (), |_, ()| {
             callback_called.set(true);
             Ok(())
         });
@@ -446,7 +455,7 @@ mod tests {
         let repo_root = PathBuf::from("/test/repo");
         let req = make_req("feature", &repo_root, "../{repo}-worktrees/{branch}", true);
 
-        let result = service.create(&req, |_| anyhow::bail!("callback boom"));
+        let result = service.create(&req, (), |_, ()| anyhow::bail!("callback boom"));
 
         assert!(result.is_err());
         assert!(result.unwrap_err().to_string().contains("callback boom"));
@@ -459,7 +468,7 @@ mod tests {
         let repo_root = PathBuf::from("/test/repo");
         let req = make_req("feature", &repo_root, "../{repo}-worktrees/{branch}", true);
 
-        let result = service.create(&req, |_| Ok(()));
+        let result = service.create(&req, (), |_, ()| Ok(()));
 
         assert!(result.is_err());
         assert!(result
@@ -481,7 +490,7 @@ mod tests {
             ..req
         };
 
-        let result = service.create(&req, |_| Ok(()));
+        let result = service.create(&req, (), |_, ()| Ok(()));
 
         assert!(result.is_ok());
     }
@@ -497,7 +506,7 @@ mod tests {
             false,
         );
 
-        let result = service.create(&req, |_| Ok(())).unwrap();
+        let result = service.create(&req, (), |_, ()| Ok(())).unwrap();
 
         assert_eq!(
             result,
@@ -511,7 +520,7 @@ mod tests {
         let repo_root = PathBuf::from("/Users/me/projects/myrepo");
         let req = make_req("feature", &repo_root, "/tmp/wt/{repo}/{branch}", false);
 
-        let result = service.create(&req, |_| Ok(())).unwrap();
+        let result = service.create(&req, (), |_, ()| Ok(())).unwrap();
 
         assert_eq!(result, PathBuf::from("/tmp/wt/myrepo/feature"));
     }

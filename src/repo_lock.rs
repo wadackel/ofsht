@@ -71,8 +71,8 @@ impl RepoLock {
                 eprintln!("Waiting for another ofsht command to finish in this repository");
                 file.lock().with_context(failed)?;
             }
-            // Some network and FUSE filesystems refuse flock; failing there would stop
-            // switch and rm outright, where they worked before the lock existed
+            // Some network and FUSE filesystems refuse flock; failing there would stop the
+            // commands that take it outright, where they worked before the lock existed
             Err(TryLockError::Error(error)) => eprintln!(
                 "Warning: {}: {error}; continuing without the lock",
                 failed()
@@ -82,7 +82,7 @@ impl RepoLock {
             std::env::var_os(HELD_ENV).map_or(MarkerOnDrop::Remove, MarkerOnDrop::Restore);
         let mut marker = OsString::from(format!("{}:", std::process::id()));
         marker.push(identity.as_os_str());
-        // Set while no other thread runs: rm and switch take the lock before their spinners
+        // Set while no other thread runs: every command takes the lock before its spinners
         std::env::set_var(HELD_ENV, marker);
         Ok(Self {
             _file: Some(file),
@@ -93,6 +93,9 @@ impl RepoLock {
 
 impl Drop for RepoLock {
     fn drop(&mut self) {
+        // add and create release the lock while their spinner thread ticks. That thread reads
+        // the environment only through std::env, whose lock orders it with this change; a
+        // dependency calling libc getenv from it directly would race here
         match std::mem::replace(&mut self.on_drop, MarkerOnDrop::Keep) {
             MarkerOnDrop::Keep => {}
             MarkerOnDrop::Remove => std::env::remove_var(HELD_ENV),
