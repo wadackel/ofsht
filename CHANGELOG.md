@@ -7,6 +7,78 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-22
+
+### CI/CD
+
+- Install upstream Nix so the Nix store cache can be restored ([#238](https://github.com/wadackel/ofsht/pull/238))
+
+
+### Documentation
+
+- State the Git 2.36 minimum and name it when worktree list -z is rejected ([#241](https://github.com/wadackel/ofsht/pull/241))
+
+- Describe dynamic shell completion in AGENTS.md ([#223](https://github.com/wadackel/ofsht/pull/223))
+
+
+### Fixed
+
+- Ignore write failures on stderr instead of panicking ([#245](https://github.com/wadackel/ofsht/pull/245))
+
+- Take the repository lock in add and create ([#244](https://github.com/wadackel/ofsht/pull/244))
+
+- Serialize concurrent switch and rm with a repository lock ([#239](https://github.com/wadackel/ofsht/pull/239))
+
+- Validate add/create branch names and drop the branch a failed add created ([#230](https://github.com/wadackel/ofsht/pull/230))
+
+- Remove the empty parent directories of a nested worktree in rm ([#237](https://github.com/wadackel/ofsht/pull/237))
+
+- Name am, rebase-held branches and absent branches correctly in rm ([#236](https://github.com/wadackel/ofsht/pull/236))
+
+- Tell switch refusals apart and name what blocks a switch ([#235](https://github.com/wadackel/ofsht/pull/235))
+
+- Stop the fzf stub tests from swapping PATH under parallel tests ([#234](https://github.com/wadackel/ofsht/pull/234))
+
+- Read worktree paths containing a newline whole ([#233](https://github.com/wadackel/ofsht/pull/233))
+
+- Detect installed tmux in init and drop the --no-tmux hint from open ([#231](https://github.com/wadackel/ofsht/pull/231))
+
+- Reject unknown config keys and invalid worktree.dir values ([#229](https://github.com/wadackel/ofsht/pull/229))
+
+- Align ls and fzf columns by display width and say 'just now' for fresh commits ([#228](https://github.com/wadackel/ofsht/pull/228))
+
+- Skip dangling symlinks when copying a directory ([#227](https://github.com/wadackel/ofsht/pull/227))
+
+- Order worktree completion like ls and drop @ where main is refused ([#224](https://github.com/wadackel/ofsht/pull/224))
+
+- Keep fzf pickers interactive despite user fzf options ([#225](https://github.com/wadackel/ofsht/pull/225))
+
+- Silence toolchain override warning in just install ([#196](https://github.com/wadackel/ofsht/pull/196))
+
+- List worktrees in natural order ([#195](https://github.com/wadackel/ofsht/pull/195))
+
+
+### Miscellaneous
+
+- Release v0.8.2 ([#194](https://github.com/wadackel/ofsht/pull/194))
+
+- Release v0.8.1 ([#193](https://github.com/wadackel/ofsht/pull/193))
+
+
+### Performance
+
+- Inspect only the worktrees cd and switch read ([#232](https://github.com/wadackel/ofsht/pull/232))
+
+- Speed up worktree status inspection ([#226](https://github.com/wadackel/ofsht/pull/226))
+
+
+### Testing
+
+- Wait for tmux panes to reach their directory before reading it ([#243](https://github.com/wadackel/ofsht/pull/243))
+
+- Run completion tests in a temporary repository ([#242](https://github.com/wadackel/ofsht/pull/242))
+
+
 ## [0.8.2] - 2026-12-21
 
 ### CI/CD
